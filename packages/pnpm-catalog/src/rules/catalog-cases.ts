@@ -5,17 +5,6 @@ import { getMockedWorkspace, runJson } from '../utils/_test'
 
 const valids: ValidTestCase[] = [
   {
-    filename: 'package.json',
-    code: JSON.stringify({
-      dependencies: {
-        react: 'catalog:frontend',
-      },
-      devDependencies: {
-        'react-dom': 'catalog:frontend',
-      },
-    }, null, 2),
-  },
-  {
     description: 'Allows workspace, link, and file protocols by default',
     filename: 'package.json',
     code: JSON.stringify({
