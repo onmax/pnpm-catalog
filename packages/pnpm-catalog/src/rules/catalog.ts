@@ -1,5 +1,5 @@
 import type { RuleModule } from '../utils/create'
-import type { CatalogRule, DepType } from '../utils/rules'
+import type { CatalogRule } from '../utils/rules'
 import { createEslintRule } from '../utils/create'
 import { iterateDependencies } from '../utils/iterate'
 import { getDepCatalogName } from '../utils/rules'
@@ -112,7 +112,7 @@ export function createCatalogRule(name: string): RuleModule<Options> {
         if (!workspace)
           return {}
 
-        const categorizedCatalogName = getDepCatalogName(packageName, fieldName as DepType, customRules)
+        const categorizedCatalogName = getDepCatalogName(packageName, fieldName, customRules)
         let targetCatalog = (workspace.getPackageCatalogs(packageName)[0] || categorizedCatalogName)
         const resolvedConflicts = workspace.hasSpecifierConflicts(targetCatalog, packageName, specifier)
 

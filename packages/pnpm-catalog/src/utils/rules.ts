@@ -211,13 +211,13 @@ const DEFAULT_CATALOG_RULES = [
   },
 ]
 
-export function getDepCatalogName(name: string, source: DepType, customRules: CatalogRule[] = []): string {
+export function getDepCatalogName(name: string, source: string, customRules: CatalogRule[] = []): string {
   // Process custom rules first (they have higher priority)
   const sortedCustomRules = [...customRules].sort((a, b) => (b.priority || 0) - (a.priority || 0))
 
   for (const rule of sortedCustomRules) {
     const { name: catalogName, match, depFields } = rule
-    if (depFields && !depFields.includes(source))
+    if (depFields && !depFields.some(field => field === source))
       continue
 
     if (Array.isArray(match)) {
@@ -237,5 +237,6 @@ export function getDepCatalogName(name: string, source: DepType, customRules: Ca
       return rule.name
   }
 
-  return DEP_TYPE_GROUP_NAME_MAP[source] || 'default'
+  const field = DEPS_FIELDS.find(key => key === source)
+  return (field && DEP_TYPE_GROUP_NAME_MAP[field]) || 'default'
 }
