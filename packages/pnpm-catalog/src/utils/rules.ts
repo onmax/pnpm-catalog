@@ -216,8 +216,9 @@ export function getDepCatalogName(name: string, source: string, customRules: Cat
   const sortedCustomRules = [...customRules].sort((a, b) => (b.priority || 0) - (a.priority || 0))
 
   for (const rule of sortedCustomRules) {
-    const { name: catalogName, match, depFields } = rule
-    if (depFields && !depFields.some(field => field === source))
+    const { name: catalogName, match } = rule
+    const depFields: readonly string[] | undefined = rule.depFields
+    if (depFields && !depFields.includes(source))
       continue
 
     if (Array.isArray(match)) {
