@@ -26,24 +26,15 @@ const DEP_TYPE_GROUP_NAME_MAP: Partial<Record<DepType, string>> = {
   optionalDependencies: 'optional',
 }
 
-export interface RawDep {
-  name: string
-  version: string
-  source: DepType
-}
-
 // List originally from https://github.com/jinghaihan/pncat
-const DEFAULT_CATALOG_RULES: CatalogRule[] = [
+const DEFAULT_CATALOG_RULES = [
   {
     name: 'types',
     match: [/@types/],
-    // depFields: ['devDependencies'],
-    priority: 10,
   },
   {
     name: 'monorepo',
     match: [/lerna/, /changesets/, /nx/, /turbo/, /shadcn-vue/],
-    priority: 20,
   },
   {
     name: 'test',
@@ -55,7 +46,6 @@ const DEFAULT_CATALOG_RULES: CatalogRule[] = [
       /playwright/,
       /@vue\/test-utils/,
     ],
-    priority: 20,
   },
   {
     name: 'lint',
@@ -71,7 +61,6 @@ const DEFAULT_CATALOG_RULES: CatalogRule[] = [
       /simple-git-hooks/,
       /cspell/,
     ],
-    priority: 20,
   },
   {
     name: 'cli',
@@ -85,12 +74,10 @@ const DEFAULT_CATALOG_RULES: CatalogRule[] = [
       /standard-version/,
       /pncat/,
     ],
-    priority: 20,
   },
   {
     name: 'i18n',
     match: [/i18n/],
-    priority: 30,
   },
   {
     name: 'node',
@@ -116,7 +103,6 @@ const DEFAULT_CATALOG_RULES: CatalogRule[] = [
       /local-pkg/,
       /unconfig/,
     ],
-    priority: 30,
   },
   {
     name: 'utils',
@@ -137,17 +123,14 @@ const DEFAULT_CATALOG_RULES: CatalogRule[] = [
       /dagre/,
       /graphlib/,
     ],
-    priority: 30,
   },
   {
     name: 'network',
     match: [/axios/, /fetch-event-source/, /fetch-event-stream/],
-    priority: 30,
   },
   {
     name: 'script',
     match: [/tsx/, /jiti/, /esno/],
-    priority: 40,
   },
   {
     name: 'build',
@@ -163,22 +146,18 @@ const DEFAULT_CATALOG_RULES: CatalogRule[] = [
       /rspack/,
       /unplugin/,
     ],
-    priority: 40,
   },
   {
     name: 'icons',
     match: [/iconify/, /icon/, /lucide/],
-    priority: 50,
   },
   {
     name: 'syntax',
     match: [/shiki/, /prismjs/, /highlight\.js/],
-    priority: 50,
   },
   {
     name: 'markdown',
     match: [/markdown-it/, /markdown/],
-    priority: 50,
   },
   {
     name: 'style',
@@ -196,7 +175,6 @@ const DEFAULT_CATALOG_RULES: CatalogRule[] = [
       /tw-animate-css/,
       /typography/,
     ],
-    priority: 50,
   },
   {
     name: 'frontend',
@@ -226,16 +204,14 @@ const DEFAULT_CATALOG_RULES: CatalogRule[] = [
       /logicflow/,
       /vue-flow/,
     ],
-    priority: 60,
   },
   {
     name: 'backend',
     match: [/express/, /koa/, /drizzle/],
-    priority: 70,
   },
 ]
 
-export function getDepCatalogName({ name, source }: RawDep, customRules: CatalogRule[] = []): string {
+export function getDepCatalogName(name: string, source: DepType, customRules: CatalogRule[] = []): string {
   // Process custom rules first (they have higher priority)
   const sortedCustomRules = [...customRules].sort((a, b) => (b.priority || 0) - (a.priority || 0))
 
@@ -256,14 +232,9 @@ export function getDepCatalogName({ name, source }: RawDep, customRules: Catalog
     }
   }
 
-  // Then process default rules
   for (const rule of DEFAULT_CATALOG_RULES) {
-    const { name: catalogName, match, depFields } = rule
-    if (depFields && !depFields.includes(source))
-      continue
-
-    if (Array.isArray(match) && match.some(m => (typeof m === 'string' ? name === m : m.test(name))))
-      return catalogName
+    if (rule.match.some(pattern => pattern.test(name)))
+      return rule.name
   }
 
   return DEP_TYPE_GROUP_NAME_MAP[source] || 'default'
