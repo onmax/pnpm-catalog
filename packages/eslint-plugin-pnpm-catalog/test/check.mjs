@@ -438,3 +438,56 @@ packages:
   assert.ok(lock.includes(`plain: { specifier: '${archive}', version: '${archive}' }`))
   assert.match(lock, /catalogs:\s+prod:\s+hosted:\s+specifier: github:example\/hosted#v1\.0\.0\s+version: 1\.0\.0/)
 })
+
+test('migration reuses an exact compact npm alias snapshot', (t) => {
+  const bin = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-migrate-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const alias = 'npm:typescript@7.1.2'
+  const workspace = `packages: []
+catalogs: {shared: {ts: '${alias}'}}
+`
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ dependencies: { ts: alias } }))
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), workspace)
+  writeFileSync(join(cwd, 'pnpm-lock.yaml'), `lockfileVersion: '13.0'
+settings: {catalogs: {shared: {ts: '${alias}'}}}
+projects:
+  .:
+    dependencies: {ts: '${alias}'}
+`)
+  const run = spawnSync(process.execPath, [bin], { cwd, encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(readFileSync(join(cwd, 'pnpm-workspace.yaml'), 'utf8'), workspace)
+  assert.equal(JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')).dependencies.ts, 'catalog:shared')
+})
+
+test('migration keeps distinct hosted Git commits with the same package version', (t) => {
+  const bin = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-migrate-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const hosted = 'github:example/hosted#main'
+  const archive = 'https://codeload.github.com/example/hosted/tar.gz'
+  const manifest = JSON.stringify({ dependencies: { hosted } })
+  writeFileSync(join(cwd, 'package.json'), manifest)
+  mkdirSync(join(cwd, 'app'))
+  writeFileSync(join(cwd, 'app/package.json'), manifest)
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: [app]\n')
+  const lock = `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      hosted: { specifier: '${hosted}', version: '${archive}/1234567' }
+  app:
+    dependencies:
+      hosted: { specifier: '${hosted}', version: '${archive}/7654321' }
+packages:
+  'hosted@${archive}/1234567': { resolution: { gitHosted: true }, version: 1.0.0 }
+  'hosted@${archive}/7654321': { resolution: { gitHosted: true }, version: 1.0.0 }
+`
+  writeFileSync(join(cwd, 'pnpm-lock.yaml'), lock)
+  const run = spawnSync(process.execPath, [bin], { cwd, encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(readFileSync(join(cwd, 'pnpm-lock.yaml'), 'utf8'), lock)
+  for (const file of ['package.json', 'app/package.json'])
+    assert.equal(readFileSync(join(cwd, file), 'utf8'), manifest)
+})

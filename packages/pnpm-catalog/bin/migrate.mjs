@@ -53,7 +53,7 @@ function addCatalog(catalogs, additions, lockAdditions, lock, catalogPath, { nam
       continue
     const entry = snapshot(candidate)
     const matches = typeof entry === 'string'
-      ? entry === specifier && entry === version
+      ? entry === specifier && versionOf(entry) === version
       : entry?.specifier === specifier && entry.version === version
     if (!version || entry === undefined || matches) {
       catalog = candidate
@@ -64,7 +64,7 @@ function addCatalog(catalogs, additions, lockAdditions, lock, catalogPath, { nam
   if (!catalog) {
     const group = getDepCatalogName(name, field)
     catalog = group
-    for (let index = 2; Object.hasOwn(catalogs.get(catalog) ?? {}, name); index++)
+    for (let index = 2; Object.hasOwn(catalogs.get(catalog) ?? {}, name) || snapshot(catalog) !== undefined; index++)
       catalog = `${group}-${index}`
 
     if (!catalogs.has(catalog))
@@ -145,7 +145,13 @@ function migrate() {
     throw new Error('Catalog migration requires a shared pnpm lockfile in format 9 or 13.')
 
   const localPackages = new Set()
+  const gitReferences = new Map()
   for (const { key, value } of lock.get('packages', true)?.items ?? []) {
+    // A Git catalog snapshot stores the package version without the commit.
+    if (!compact && value?.getIn(['resolution', 'gitHosted']) === true) {
+      const name = key.value.slice(0, key.value.indexOf('@', 1))
+      gitReferences.set(name, (gitReferences.get(name) ?? 0) + 1)
+    }
     const directory = compact ? /@file:(.+)$/.exec(key.value)?.[1] : value?.getIn(['resolution', 'directory'])
     if (typeof directory === 'string')
       localPackages.add(posix.normalize(directory))
@@ -214,6 +220,10 @@ function migrate() {
         const snapshot = !compact && updateLock && lock.getIn(['packages', `${name}@${lockedVersion}`], true)
         if (!snapshot || snapshot.getIn(['resolution', 'gitHosted']) !== true) {
           skip('local path or non-registry specifier', name)
+          continue
+        }
+        if (gitReferences.get(name) > 1) {
+          skip('different locked Git references', name)
           continue
         }
         registryVersion = versionOf(snapshot.get('version'))
