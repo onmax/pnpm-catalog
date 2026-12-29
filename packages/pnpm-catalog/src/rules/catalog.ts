@@ -20,6 +20,10 @@ export type Options = [
   },
 ]
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 export function createCatalogRule(name: string): RuleModule<Options> {
   const DEFAULT_FIELDS = [
     'dependencies',
@@ -111,7 +115,8 @@ export function createCatalogRule(name: string): RuleModule<Options> {
         if (/^catalog:.+/.test(specifier))
           continue
         const pathProtocol = bareLocalPathProtocol(specifier)
-        const localProtocol = pathProtocol === 'link:' && dependenciesMeta?.[packageName]?.injected ? 'file:' : pathProtocol
+        const entry = isRecord(dependenciesMeta) ? dependenciesMeta[packageName] : undefined
+        const localProtocol = pathProtocol === 'link:' && isRecord(entry) && entry.injected === true ? 'file:' : pathProtocol
         if (allowedProtocols?.some(p => specifier.startsWith(p) || localProtocol?.startsWith(p)))
           continue
 
@@ -119,9 +124,9 @@ export function createCatalogRule(name: string): RuleModule<Options> {
         if (!workspace)
           return {}
 
-        const node = property.value as any
+        const { loc, range } = property.value
         if (localProtocol) {
-          context.report({ node, messageId: 'disallowedLocalProtocol', data: { packageName, protocol: localProtocol } })
+          context.report({ loc, messageId: 'disallowedLocalProtocol', data: { packageName, protocol: localProtocol } })
           continue
         }
 
@@ -137,7 +142,7 @@ export function createCatalogRule(name: string): RuleModule<Options> {
           targetCatalog = resolvedConflicts.newCatalogName
 
         context.report({
-          node,
+          loc,
           messageId: 'expectNamedCatalog',
           data: { specifier, packageName, targetCatalog },
           fix: shouldFix
@@ -146,7 +151,7 @@ export function createCatalogRule(name: string): RuleModule<Options> {
                 workspace.setPackageNoConflicts(targetCatalog, packageName, specifier)
                 workspace.queueWrite()
 
-                return fixer.replaceText(node, JSON.stringify(`catalog:${targetCatalog}`))
+                return fixer.replaceTextRange(range, JSON.stringify(`catalog:${targetCatalog}`))
               }
             : undefined,
         })

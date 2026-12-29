@@ -55,6 +55,12 @@ const valids: ValidTestCase[] = [
     options: [{ allowedProtocols: ['file:'] }],
   },
   {
+    description: 'Only treats boolean true as injected for bare directories',
+    filename: 'package.json',
+    code: '{"dependencies":{"dist":"../../dist"},"dependenciesMeta":{"dist":{"injected":"false"}}}',
+    options: [{ allowedProtocols: ['link:'] }],
+  },
+  {
     description: 'Allows injected bare directories when file: is allowed',
     filename: 'package.json',
     code: '{"dependencies":{"dist":"../../dist"},"dependenciesMeta":{"dist":{"injected":true}}}',
