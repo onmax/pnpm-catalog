@@ -490,4 +490,13 @@ packages:
   assert.equal(readFileSync(join(cwd, 'pnpm-lock.yaml'), 'utf8'), lock)
   for (const file of ['package.json', 'app/package.json'])
     assert.equal(readFileSync(join(cwd, file), 'utf8'), manifest)
+
+  // Different recorded versions can be represented in separate catalogs.
+  writeFileSync(join(cwd, 'pnpm-lock.yaml'), lock.replace(/1\.0\.0 \}\n$/, '2.0.0 }\n'))
+  const rerun = spawnSync(process.execPath, [bin], { cwd, encoding: 'utf8' })
+  assert.equal(rerun.status, 0, rerun.stderr)
+  const references = ['package.json', 'app/package.json'].map(file =>
+    JSON.parse(readFileSync(join(cwd, file), 'utf8')).dependencies.hosted,
+  )
+  assert.deepEqual(references.sort(), ['catalog:prod', 'catalog:prod-2'])
 })

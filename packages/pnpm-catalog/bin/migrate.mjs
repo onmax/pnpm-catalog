@@ -150,7 +150,8 @@ function migrate() {
     // A Git catalog snapshot stores the package version without the commit.
     if (!compact && value?.getIn(['resolution', 'gitHosted']) === true) {
       const name = key.value.slice(0, key.value.indexOf('@', 1))
-      gitReferences.set(name, (gitReferences.get(name) ?? 0) + 1)
+      const identity = `${name}@${versionOf(value.get('version'))}`
+      gitReferences.set(identity, (gitReferences.get(identity) ?? 0) + 1)
     }
     const directory = compact ? /@file:(.+)$/.exec(key.value)?.[1] : value?.getIn(['resolution', 'directory'])
     if (typeof directory === 'string')
@@ -222,11 +223,11 @@ function migrate() {
           skip('local path or non-registry specifier', name)
           continue
         }
-        if (gitReferences.get(name) > 1) {
+        registryVersion = versionOf(snapshot.get('version'))
+        if (gitReferences.get(`${name}@${registryVersion}`) > 1) {
           skip('different locked Git references', name)
           continue
         }
-        registryVersion = versionOf(snapshot.get('version'))
       }
       if (updateLock && (!isScalar(lockedSpecifier) || lockedSpecifier.value !== specifier || (specifier !== 'catalog:' && !registryVersion))) {
         skip('no matching registry resolution in the lockfile', name)
