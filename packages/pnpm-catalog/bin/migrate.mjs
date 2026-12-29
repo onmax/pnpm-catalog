@@ -6,24 +6,25 @@ import { parseArgs } from 'node:util'
 import { parseJSON } from 'jsonc-eslint-parser'
 import { isMap, isScalar } from 'yaml'
 import { catalogName, catalogSpecifier, overridePackageName, readCatalogs } from '../analysis.mjs'
+import { getDepCatalogName } from '../dist/catalog-rules.mjs'
 import { workspaceManifests } from './manifests.mjs'
 import { addMappings, applyEdits, documents } from './source-edits.mjs'
 
 const FIELDS = [
-  ['devDependencies', 'dev'],
-  ['dependencies', 'prod'],
-  ['optionalDependencies', 'optional'],
+  'devDependencies',
+  'dependencies',
+  'optionalDependencies',
 ]
 const WORKSPACE = 'pnpm-workspace.yaml'
 const LOCKFILE = 'pnpm-lock.yaml'
 
 function declarations(source) {
   const properties = parseJSON(source).body[0]?.expression?.properties ?? []
-  return FIELDS.flatMap(([field, group]) => {
+  return FIELDS.flatMap((field) => {
     const section = properties.find(({ key }) => (key.value ?? key.name) === field)?.value
     return (section?.properties ?? []).flatMap(({ key, value }) =>
       typeof value.value === 'string'
-        ? [{ field, group, name: key.value ?? key.name, specifier: value.value, range: value.range }]
+        ? [{ field, name: key.value ?? key.name, specifier: value.value, range: value.range }]
         : [],
     )
   })
@@ -44,7 +45,7 @@ function pendingEntry(additions, catalog, name, value) {
   entries[name] = value
 }
 
-function addCatalog(catalogs, additions, lockAdditions, lock, catalogPath, { name, specifier, group }, version) {
+function addCatalog(catalogs, additions, lockAdditions, lock, catalogPath, { name, specifier, field }, version) {
   const snapshot = catalog => lockAdditions[catalog]?.[name] ?? lock.getIn([...catalogPath, catalog, name], true)?.toJSON()
   let catalog
   for (const candidate of catalogs.keys()) {
@@ -61,6 +62,7 @@ function addCatalog(catalogs, additions, lockAdditions, lock, catalogPath, { nam
   }
 
   if (!catalog) {
+    const group = getDepCatalogName(name, field)
     catalog = group
     for (let index = 2; Object.hasOwn(catalogs.get(catalog) ?? {}, name); index++)
       catalog = `${group}-${index}`

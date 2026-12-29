@@ -234,6 +234,50 @@ test('CLI catches broken references in non-enforced fields and malformed package
   assert.ok(malformed.stdout.includes(join('packages', 'app', 'package.json')), malformed.stdout)
 })
 
+test('migration and ESLint use the same catalog names', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-names-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const migrate = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
+  const eslint = fileURLToPath(new URL('./bin/eslint.js', import.meta.resolve('eslint/package.json')))
+  const manifest = JSON.stringify({
+    dependencies: { 'zod': '^3.0.0', 'unmatched-package': '^1.0.0', 'dayjs': '^1.0.0' },
+    devDependencies: { vitest: '^3.0.0' },
+  })
+  const lock = `lockfileVersion: '9.0'
+settings: {}
+catalogs:
+  shared:
+    dayjs: { specifier: ^1.0.0, version: 1.11.0 }
+importers:
+  .:
+    dependencies:
+      zod: { specifier: ^3.0.0, version: 3.25.0 }
+      unmatched-package: { specifier: ^1.0.0, version: 1.0.0 }
+      dayjs: { specifier: ^1.0.0, version: 1.11.0 }
+    devDependencies:
+      vitest: { specifier: ^3.0.0, version: 3.2.0 }
+`
+  function run(name, args) {
+    const workspace = join(cwd, name)
+    mkdirSync(workspace)
+    writeFileSync(join(workspace, 'package.json'), manifest)
+    writeFileSync(join(workspace, 'pnpm-workspace.yaml'), 'packages: []\ncatalogs: {shared: {dayjs: ^1.0.0}}\n')
+    writeFileSync(join(workspace, 'pnpm-lock.yaml'), lock)
+    writeFileSync(join(workspace, 'eslint.config.mjs'), `import { configs } from '${import.meta.resolve('eslint-plugin-pnpm-catalog')}'
+export default configs.recommended`)
+    const result = spawnSync(process.execPath, args, { cwd: workspace, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr + result.stdout)
+    return JSON.parse(readFileSync(join(workspace, 'package.json'), 'utf8'))
+  }
+
+  const fixed = run('eslint', [eslint, '--fix', 'package.json'])
+  assert.deepEqual(fixed, {
+    dependencies: { 'zod': 'catalog:utils', 'unmatched-package': 'catalog:prod', 'dayjs': 'catalog:shared' },
+    devDependencies: { vitest: 'catalog:test' },
+  })
+  assert.deepEqual(run('migration', [migrate]), fixed)
+})
+
 test('migration preserves divergent resolutions, source text and published peer ranges', (t) => {
   const bin = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
   const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-migrate-'))
