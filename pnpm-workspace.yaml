@@ -20,6 +20,7 @@ catalogs:
     tinyglobby: ^0.2.14
   prod:
     pnpm-workspace-yaml: ^0.3.1
+    yaml: ^2.8.0
   test:
     eslint-vitest-rule-tester: ^2.2.0
     vitest: ^3.1.4

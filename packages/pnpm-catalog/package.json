@@ -2,7 +2,7 @@
   "name": "pnpm-catalog",
   "type": "module",
   "version": "0.0.7",
-  "description": "Check named pnpm catalogs from the command line and fix dependencies with ESLint",
+  "description": "Migrate and check named pnpm catalogs from the command line or ESLint",
   "author": "onmax",
   "license": "MIT",
   "homepage": "https://github.com/onmax/pnpm-catalog#readme",
@@ -30,7 +30,8 @@
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.mts",
   "bin": {
-    "pnpm-catalog-check": "./bin/check.mjs"
+    "pnpm-catalog-check": "./bin/check.mjs",
+    "pnpm-catalog-migrate": "./bin/migrate.mjs"
   },
   "files": [
     "analysis.d.mts",
@@ -52,7 +53,8 @@
     "jsonc-eslint-parser": "catalog:lint",
     "pathe": "catalog:node",
     "pnpm-workspace-yaml": "catalog:prod",
-    "tinyglobby": "catalog:node"
+    "tinyglobby": "catalog:node",
+    "yaml": "catalog:prod"
   },
   "devDependencies": {
     "@typescript-eslint/utils": "catalog:types",

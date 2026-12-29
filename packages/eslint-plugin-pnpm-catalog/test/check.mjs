@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -232,4 +232,271 @@ test('CLI catches broken references in non-enforced fields and malformed package
   const malformed = run()
   assert.equal(malformed.status, 1, malformed.stderr)
   assert.ok(malformed.stdout.includes(join('packages', 'app', 'package.json')), malformed.stdout)
+})
+
+test('migration and ESLint use the same catalog names', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-names-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const migrate = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
+  const eslint = fileURLToPath(new URL('./bin/eslint.js', import.meta.resolve('eslint/package.json')))
+  const manifest = JSON.stringify({
+    dependencies: { 'zod': '^3.0.0', 'unmatched-package': '^1.0.0', 'dayjs': '^1.0.0' },
+    devDependencies: { vitest: '^3.0.0' },
+  })
+  const lock = `lockfileVersion: '9.0'
+settings: {}
+catalogs:
+  shared:
+    dayjs: { specifier: ^1.0.0, version: 1.11.0 }
+importers:
+  .:
+    dependencies:
+      zod: { specifier: ^3.0.0, version: 3.25.0 }
+      unmatched-package: { specifier: ^1.0.0, version: 1.0.0 }
+      dayjs: { specifier: ^1.0.0, version: 1.11.0 }
+    devDependencies:
+      vitest: { specifier: ^3.0.0, version: 3.2.0 }
+`
+  function run(name, args) {
+    const workspace = join(cwd, name)
+    mkdirSync(workspace)
+    writeFileSync(join(workspace, 'package.json'), manifest)
+    writeFileSync(join(workspace, 'pnpm-workspace.yaml'), 'packages: []\ncatalogs: {shared: {dayjs: ^1.0.0}}\n')
+    writeFileSync(join(workspace, 'pnpm-lock.yaml'), lock)
+    writeFileSync(join(workspace, 'eslint.config.mjs'), `import { configs } from '${import.meta.resolve('eslint-plugin-pnpm-catalog')}'
+export default configs.recommended`)
+    const result = spawnSync(process.execPath, args, { cwd: workspace, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr + result.stdout)
+    return JSON.parse(readFileSync(join(workspace, 'package.json'), 'utf8'))
+  }
+
+  const fixed = run('eslint', [eslint, '--fix', 'package.json'])
+  assert.deepEqual(fixed, {
+    dependencies: { 'zod': 'catalog:utils', 'unmatched-package': 'catalog:prod', 'dayjs': 'catalog:shared' },
+    devDependencies: { vitest: 'catalog:test' },
+  })
+  assert.deepEqual(run('migration', [migrate]), fixed)
+})
+
+test('migration preserves divergent resolutions, source text and published peer ranges', (t) => {
+  const bin = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-migrate-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const workspace = 'packages: [packages/*]\n\n# Keep this setting as written\nautoInstallPeers: false\ncatalog: { kleur: "4.1.5" } # keep the default\n'
+  const a = '{"name":"a", "dependencies":{"kleur":"catalog:", "@example/colors":"^1.0.0"}, "peerDependencies":{"@example/colors":">=1 <2"}}\n'
+  const b = '{\n  "dependencies": { "@example/colors": "~1.1.0" },\n  "name": "b"\n}\n'
+  const lock = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: false
+  excludeLinksFromLockfile: false
+
+catalogs:
+  default:
+    kleur:
+      specifier: 4.1.5
+      version: 4.1.5
+
+importers:
+
+  .: {}
+
+  packages/a:
+    dependencies:
+      kleur:
+        specifier: 'catalog:'
+        version: 4.1.5
+      '@example/colors':
+        specifier: ^1.0.0 # keep this comment
+        version: 1.0.1
+
+  packages/b:
+    dependencies:
+      '@example/colors':
+        specifier: ~1.1.0
+        version: 1.1.1
+
+packages:
+  kleur@4.1.5: { resolution: {} }
+  '@example/colors@1.0.1': { resolution: {} }
+  '@example/colors@1.1.1': { resolution: {} }
+
+snapshots:
+  kleur@4.1.5: {}
+  '@example/colors@1.0.1': {}
+  '@example/colors@1.1.1': {}
+`
+  const files = {
+    'package.json': '{"private":true}\n',
+    'pnpm-workspace.yaml': workspace,
+    'pnpm-lock.yaml': lock,
+    'packages/a/package.json': a,
+    'packages/b/package.json': b,
+  }
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true })
+    writeFileSync(join(cwd, file), text)
+  }
+  const run = (runtime, args) => {
+    const result = spawnSync(runtime, args, { cwd, encoding: 'utf8' })
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`)
+  }
+  const read = name => readFileSync(join(cwd, name), 'utf8')
+  run(process.execPath, [bin])
+  assert.match(read('packages/a/package.json'), /^\{"name":"a", "dependencies":\{"kleur":"catalog:.+", "@example\/colors":"catalog:.+"\}, "peerDependencies":\{"@example\/colors":">=1 <2"\}\}\n$/)
+  assert.match(read('packages/b/package.json'), /^\{\n {2}"dependencies": \{ "@example\/colors": "catalog:.+" \},\n {2}"name": "b"\n\}\n$/)
+  assert.ok(read('pnpm-workspace.yaml').includes('# Keep this setting as written\nautoInstallPeers: false\n'))
+  assert.ok(read('pnpm-workspace.yaml').includes('catalog: { kleur: "4.1.5" } # keep the default\n'))
+  assert.ok(read('pnpm-workspace.yaml').includes('^1.0.0'))
+  assert.ok(read('pnpm-workspace.yaml').includes('~1.1.0'))
+  for (const suffix of [' # keep this comment\n        version: 1.0.1\n', '\n        version: 1.1.1\n', lock.slice(lock.indexOf('packages:\n  kleur@'))])
+    assert.ok(read('pnpm-lock.yaml').includes(suffix))
+  assert.match(read('pnpm-lock.yaml'), /'@example\/colors':\n {6}specifier: \^1\.0\.0/)
+  assert.match(read('pnpm-lock.yaml'), /specifier: catalog:prod # keep this comment/)
+  const first = Object.keys(files).map(read)
+  run(process.execPath, [bin])
+  assert.deepEqual(Object.keys(files).map(read), first)
+  run(process.execPath, [cli])
+})
+
+test('preserves dependencies of a directory installed through file:', (t) => {
+  const bin = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-migrate-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const snapshot = `packages:
+  local@file:packages/local:
+    dependencies:
+      picocolors: { specifier: ^1.0.0, version: 1.0.1 }
+`
+  const lock = `lockfileVersion: '13.0'
+settings: {}
+projects:
+  .:
+    dependencies:
+      local: { specifier: 'file:packages/local', version: 'file:packages/local' }
+  packages/local:
+    dependencies:
+      picocolors: { specifier: ^1.0.0, version: 1.0.1 }
+    devDependencies:
+      kleur: { specifier: ^4.1.0, version: 4.1.5 }
+  packages/other:
+    dependencies:
+      picocolors: { specifier: ^1.0.0, version: 1.0.1 }
+${snapshot}`
+  const files = {
+    'package.json': '{"dependencies":{"local":"file:packages/local"}}\n',
+    'packages/local/package.json': '{"name":"local","dependencies":{"picocolors":"^1.0.0"},"devDependencies":{"kleur":"^4.1.0"}}\n',
+    'packages/other/package.json': '{"name":"other","dependencies":{"picocolors":"^1.0.0"}}\n',
+    'pnpm-workspace.yaml': 'packages: [packages/*]\n',
+    'pnpm-lock.yaml': lock,
+  }
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true })
+    writeFileSync(join(cwd, file), text)
+  }
+  const run = spawnSync(process.execPath, [bin], { cwd, encoding: 'utf8' })
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`)
+  const read = name => readFileSync(join(cwd, name), 'utf8')
+  assert.match(read('packages/local/package.json'), /"picocolors":"\^1\.0\.0"/)
+  assert.match(read('packages/local/package.json'), /"kleur":"catalog:dev"/)
+  assert.match(read('packages/other/package.json'), /"picocolors":"catalog:prod"/)
+  assert.ok(read('pnpm-lock.yaml').includes(snapshot))
+  assert.match(run.stdout, /local file package/)
+})
+
+test('moves hosted Git dependencies with recorded versions and preserves direct archives', (t) => {
+  const bin = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-migrate-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const hosted = 'github:example/hosted#v1.0.0'
+  const hostedArchive = 'https://codeload.github.com/example/hosted/tar.gz/1234567'
+  const archive = 'https://example.com/plain.tgz'
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ dependencies: { hosted, plain: archive } }))
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: []\n')
+  writeFileSync(join(cwd, 'pnpm-lock.yaml'), `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      hosted: { specifier: '${hosted}', version: '${hostedArchive}' }
+      plain: { specifier: '${archive}', version: '${archive}' }
+packages:
+  'hosted@${hostedArchive}':
+    resolution: { gitHosted: true, tarball: '${hostedArchive}' }
+    version: 1.0.0
+  'plain@${archive}':
+    resolution: { tarball: '${archive}' }
+    version: 1.0.0
+`)
+  const run = spawnSync(process.execPath, [bin], { cwd, encoding: 'utf8' })
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`)
+  assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')).dependencies, {
+    hosted: 'catalog:prod',
+    plain: archive,
+  })
+  const lock = readFileSync(join(cwd, 'pnpm-lock.yaml'), 'utf8')
+  assert.ok(lock.includes(`hosted: { specifier: "catalog:prod", version: '${hostedArchive}' }`))
+  assert.ok(lock.includes(`plain: { specifier: '${archive}', version: '${archive}' }`))
+  assert.match(lock, /catalogs:\s+prod:\s+hosted:\s+specifier: github:example\/hosted#v1\.0\.0\s+version: 1\.0\.0/)
+})
+
+test('migration reuses an exact compact npm alias snapshot', (t) => {
+  const bin = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-migrate-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const alias = 'npm:typescript@7.1.2'
+  const workspace = `packages: []
+catalogs: {shared: {ts: '${alias}'}}
+`
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ dependencies: { ts: alias } }))
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), workspace)
+  writeFileSync(join(cwd, 'pnpm-lock.yaml'), `lockfileVersion: '13.0'
+settings: {catalogs: {shared: {ts: '${alias}'}}}
+projects:
+  .:
+    dependencies: {ts: '${alias}'}
+`)
+  const run = spawnSync(process.execPath, [bin], { cwd, encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(readFileSync(join(cwd, 'pnpm-workspace.yaml'), 'utf8'), workspace)
+  assert.equal(JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')).dependencies.ts, 'catalog:shared')
+})
+
+test('migration keeps distinct hosted Git commits with the same package version', (t) => {
+  const bin = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-migrate-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const hosted = 'github:example/hosted#main'
+  const archive = 'https://codeload.github.com/example/hosted/tar.gz'
+  const manifest = JSON.stringify({ dependencies: { hosted } })
+  writeFileSync(join(cwd, 'package.json'), manifest)
+  mkdirSync(join(cwd, 'app'))
+  writeFileSync(join(cwd, 'app/package.json'), manifest)
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: [app]\n')
+  const lock = `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      hosted: { specifier: '${hosted}', version: '${archive}/1234567' }
+  app:
+    dependencies:
+      hosted: { specifier: '${hosted}', version: '${archive}/7654321' }
+packages:
+  'hosted@${archive}/1234567': { resolution: { gitHosted: true }, version: 1.0.0 }
+  'hosted@${archive}/7654321': { resolution: { gitHosted: true }, version: 1.0.0 }
+`
+  writeFileSync(join(cwd, 'pnpm-lock.yaml'), lock)
+  const run = spawnSync(process.execPath, [bin], { cwd, encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(readFileSync(join(cwd, 'pnpm-lock.yaml'), 'utf8'), lock)
+  for (const file of ['package.json', 'app/package.json'])
+    assert.equal(readFileSync(join(cwd, file), 'utf8'), manifest)
+
+  // Different recorded versions can be represented in separate catalogs.
+  writeFileSync(join(cwd, 'pnpm-lock.yaml'), lock.replace(/1\.0\.0 \}\n$/, '2.0.0 }\n'))
+  const rerun = spawnSync(process.execPath, [bin], { cwd, encoding: 'utf8' })
+  assert.equal(rerun.status, 0, rerun.stderr)
+  const references = ['package.json', 'app/package.json'].map(file =>
+    JSON.parse(readFileSync(join(cwd, file), 'utf8')).dependencies.hosted,
+  )
+  assert.deepEqual(references.sort(), ['catalog:prod', 'catalog:prod-2'])
 })
