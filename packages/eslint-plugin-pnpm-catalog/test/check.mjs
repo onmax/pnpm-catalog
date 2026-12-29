@@ -239,8 +239,8 @@ test('migration preserves divergent resolutions, source text and published peer 
   const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-migrate-'))
   t.after(() => rmSync(cwd, { force: true, recursive: true }))
   const workspace = 'packages: [packages/*]\n\n# Keep this setting as written\nautoInstallPeers: false\ncatalog: { kleur: "4.1.5" } # keep the default\n'
-  const a = '{"name":"a", "dependencies":{"kleur":"catalog:", "picocolors":"^1.0.0"}, "peerDependencies":{"picocolors":">=1 <2"}}\n'
-  const b = '{\n  "dependencies": { "picocolors": "~1.1.0" },\n  "name": "b"\n}\n'
+  const a = '{"name":"a", "dependencies":{"kleur":"catalog:", "@example/colors":"^1.0.0"}, "peerDependencies":{"@example/colors":">=1 <2"}}\n'
+  const b = '{\n  "dependencies": { "@example/colors": "~1.1.0" },\n  "name": "b"\n}\n'
   const lock = `lockfileVersion: '9.0'
 
 settings:
@@ -262,25 +262,25 @@ importers:
       kleur:
         specifier: 'catalog:'
         version: 4.1.5
-      picocolors:
+      '@example/colors':
         specifier: ^1.0.0 # keep this comment
         version: 1.0.1
 
   packages/b:
     dependencies:
-      picocolors:
+      '@example/colors':
         specifier: ~1.1.0
         version: 1.1.1
 
 packages:
   kleur@4.1.5: { resolution: {} }
-  picocolors@1.0.1: { resolution: {} }
-  picocolors@1.1.1: { resolution: {} }
+  '@example/colors@1.0.1': { resolution: {} }
+  '@example/colors@1.1.1': { resolution: {} }
 
 snapshots:
   kleur@4.1.5: {}
-  picocolors@1.0.1: {}
-  picocolors@1.1.1: {}
+  '@example/colors@1.0.1': {}
+  '@example/colors@1.1.1': {}
 `
   const files = {
     'package.json': '{"private":true}\n',
@@ -299,14 +299,16 @@ snapshots:
   }
   const read = name => readFileSync(join(cwd, name), 'utf8')
   run(process.execPath, [bin])
-  assert.match(read('packages/a/package.json'), /^\{"name":"a", "dependencies":\{"kleur":"catalog:.+", "picocolors":"catalog:.+"\}, "peerDependencies":\{"picocolors":">=1 <2"\}\}\n$/)
-  assert.match(read('packages/b/package.json'), /^\{\n {2}"dependencies": \{ "picocolors": "catalog:.+" \},\n {2}"name": "b"\n\}\n$/)
+  assert.match(read('packages/a/package.json'), /^\{"name":"a", "dependencies":\{"kleur":"catalog:.+", "@example\/colors":"catalog:.+"\}, "peerDependencies":\{"@example\/colors":">=1 <2"\}\}\n$/)
+  assert.match(read('packages/b/package.json'), /^\{\n {2}"dependencies": \{ "@example\/colors": "catalog:.+" \},\n {2}"name": "b"\n\}\n$/)
   assert.ok(read('pnpm-workspace.yaml').includes('# Keep this setting as written\nautoInstallPeers: false\n'))
   assert.ok(read('pnpm-workspace.yaml').includes('catalog: { kleur: "4.1.5" } # keep the default\n'))
   assert.ok(read('pnpm-workspace.yaml').includes('^1.0.0'))
   assert.ok(read('pnpm-workspace.yaml').includes('~1.1.0'))
   for (const suffix of [' # keep this comment\n        version: 1.0.1\n', '\n        version: 1.1.1\n', lock.slice(lock.indexOf('packages:\n  kleur@'))])
     assert.ok(read('pnpm-lock.yaml').includes(suffix))
+  assert.match(read('pnpm-lock.yaml'), /'@example\/colors':\n {6}specifier: \^1\.0\.0/)
+  assert.match(read('pnpm-lock.yaml'), /specifier: catalog:prod # keep this comment/)
   const first = Object.keys(files).map(read)
   run(process.execPath, [bin])
   assert.deepEqual(Object.keys(files).map(read), first)

@@ -15,7 +15,7 @@ export function applyEdits(source, edits) {
   return source
 }
 
-function insertMappings(source, map, entries, edits) {
+function insertMappings(source, map, entries, edits, singleQuote) {
   const newline = source.includes('\r\n') ? '\r\n' : '\n'
   if (map?.flow) {
     const open = map.range[0] + 1
@@ -38,7 +38,7 @@ function insertMappings(source, map, entries, edits) {
   const [start, end] = map?.range ?? [0, source.length]
   const lineStart = start > 0 ? source.lastIndexOf('\n', start - 1) + 1 : 0
   const indent = source.slice(lineStart, start).replace(/^\uFEFF/, '')
-  const lines = stringify(Object.fromEntries(entries), { lineWidth: 0 }).trimEnd().split('\n')
+  const lines = stringify(Object.fromEntries(entries), { lineWidth: 0, singleQuote }).trimEnd().split('\n')
   const text = lines.map(line => indent + line).join(newline)
   if (end === 0 || source[end - 1] === '\n')
     edits.push([end, end, text + newline])
@@ -46,18 +46,18 @@ function insertMappings(source, map, entries, edits) {
     edits.push([end, end, newline + text + newline])
 }
 
-export function addMappings(source, map, additions, edits) {
+export function addMappings(source, map, additions, edits, singleQuote = null) {
   if (map && !isMap(map))
     throw new Error('Expected a YAML mapping for catalog entries')
 
   const entries = Object.entries(additions)
   const missing = entries.filter(([key]) => !map?.has(key))
   if (missing.length)
-    insertMappings(source, map, missing, edits)
+    insertMappings(source, map, missing, edits, singleQuote)
 
   // A nested block can end at the same offset as its parent. Insert the parent first.
   for (const [key, value] of entries) {
     if (map?.has(key))
-      addMappings(source, map.get(key, true), value, edits)
+      addMappings(source, map.get(key, true), value, edits, singleQuote)
   }
 }

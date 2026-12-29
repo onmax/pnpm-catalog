@@ -148,6 +148,7 @@ function migrate() {
     if (typeof directory === 'string')
       localPackages.add(posix.normalize(directory))
   }
+  const hasV9Catalogs = !compact && isMap(lock.get('catalogs', true))
   const catalogs = readCatalogs(config)
   const overrides = lock.getIn(compact ? ['settings', 'overrides'] : ['overrides'], true)?.toJSON() ?? {}
   const selectors = Object.keys(overrides).map(selector => ({
@@ -227,8 +228,10 @@ function migrate() {
       const target = specifier === 'catalog:'
         ? 'catalog:default'
         : addCatalog(catalogs, additions, lockAdditions, lock, catalogPath, entry, updateLock ? registryVersion : undefined)
-      if (updateLock)
-        lockEdits.push([lockedSpecifier.range[0], lockedSpecifier.range[1], JSON.stringify(target)])
+      if (updateLock) {
+        const rendered = hasV9Catalogs && /^catalog:[\w.-]+$/.test(target) ? target : JSON.stringify(target)
+        lockEdits.push([lockedSpecifier.range[0], lockedSpecifier.range[1], rendered])
+      }
       edits.push([...range, JSON.stringify(target)])
       moved.add(name)
       count++
@@ -246,7 +249,7 @@ function migrate() {
   }
   if (Object.keys(lockAdditions).length) {
     const catalogEntries = catalogPath.reduceRight((entries, key) => ({ [key]: entries }), lockAdditions)
-    addMappings(read(LOCKFILE), lock.contents, catalogEntries, lockEdits)
+    addMappings(read(LOCKFILE), lock.contents, catalogEntries, lockEdits, hasV9Catalogs ? true : null)
   }
   if (lockEdits.length) {
     const updated = applyEdits(read(LOCKFILE), lockEdits)
