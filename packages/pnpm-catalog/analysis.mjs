@@ -20,8 +20,11 @@ export function catalogName(specifier) {
     return specifier.slice('catalog:'.length).trim() || 'default'
 }
 
-export function isBareLocalPath(specifier) {
-  return /^(?:(?:\.{1,2}|~|[a-z]:)?[/\\]|\.{1,2}$)/i.test(specifier)
+export function bareLocalPathProtocol(specifier) {
+  if (/^(?:(?:\.{1,2}|~|[a-z]:)?[/\\]|\.{1,2}$)/i.test(specifier))
+    return /\.(?:tgz|tar\.gz|tar)$/i.test(specifier) ? 'file:' : 'link:'
+  if (/^[^:/\\]+\.(?:tgz|tar\.gz|tar)$/.test(specifier))
+    return 'file:'
 }
 
 export function catalogSpecifier(catalogs, catalog, name) {
