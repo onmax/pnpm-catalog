@@ -10,7 +10,7 @@
 [![JSDocs][jsdocs-src]][jsdocs-href]
 [![License][license-src]][license-href]
 
-Check that dependencies use named catalogs in a pnpm workspace. Run `pnpm-catalog-check` alongside Oxlint or use ESLint to move versions into `pnpm-workspace.yaml` and update your manifests.
+Move dependencies into named catalogs with `pnpm-catalog-migrate`. Run `pnpm-catalog-check` alongside Oxlint or use the ESLint rules to enforce catalogs as dependencies change.
 
 ## Installation
 
@@ -21,6 +21,18 @@ pnpm add -Dw pnpm-catalog
 ```
 
 If you already use `eslint-plugin-pnpm-catalog`, keep your existing imports and scripts. Both packages provide the same ESLint plugin and the `pnpm-catalog-check` command.
+
+## Migrate a workspace
+
+From a workspace with an up-to-date shared `pnpm-lock.yaml`, run:
+
+```sh
+pnpm dlx --package pnpm-catalog pnpm-catalog-migrate
+```
+
+The command updates your workspace catalogs, package manifests, and lockfile together. It reuses matching catalog entries and creates separate entries when a package has different ranges or locked versions. It reports dependencies it kept in the manifests and keeps published peer ranges as written.
+
+Migration requires pnpm 9.5 or later and supports shared lockfile formats 9 and 13.
 
 ## Vite+ and Oxlint
 

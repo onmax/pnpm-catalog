@@ -1,6 +1,14 @@
 # pnpm-catalog
 
-Check that workspace dependencies use named pnpm catalogs. Run these commands from the workspace root.
+Move dependencies into named pnpm catalogs and check their use. Run these commands from the workspace root.
+
+```sh
+pnpm dlx --package pnpm-catalog pnpm-catalog-migrate
+```
+
+Migration uses the workspace's existing shared lockfile to retain resolved versions. It keeps separate catalog entries for different ranges or resolutions and reports dependencies it kept in the manifests. Use pnpm 9.5 or later with lockfile format 9 or 13.
+
+To check a workspace:
 
 ```sh
 pnpm add -Dw pnpm-catalog
