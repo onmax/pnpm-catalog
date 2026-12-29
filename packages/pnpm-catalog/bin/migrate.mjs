@@ -185,10 +185,6 @@ function migrate() {
       const { name, field, specifier, range } = entry
       if (catalogName(specifier) && specifier !== 'catalog:')
         continue
-      if (specifier !== 'catalog:' && !isRegistrySpecifier(specifier)) {
-        skip('local path or non-registry specifier', name)
-        continue
-      }
       // pnpm checks published dependencies against the local package snapshot during a frozen install.
       if (field !== 'devDependencies' && localPackages.has(directory)) {
         skip('published dependencies of a local file package', name)
@@ -210,7 +206,15 @@ function migrate() {
       const overridden = Object.hasOwn(overrides, name)
       const updateLock = !shadowed && !overridden
       const lockedVersion = isMap(dependency) ? dependency.get('version') ?? lockedSpecifier?.value : lockedSpecifier?.value
-      const registryVersion = versionOf(lockedVersion)
+      let registryVersion = versionOf(lockedVersion)
+      if (specifier !== 'catalog:' && !isRegistrySpecifier(specifier)) {
+        const snapshot = !compact && updateLock && lock.getIn(['packages', `${name}@${lockedVersion}`], true)
+        if (!snapshot || snapshot.getIn(['resolution', 'gitHosted']) !== true) {
+          skip('local path or non-registry specifier', name)
+          continue
+        }
+        registryVersion = versionOf(snapshot.get('version'))
+      }
       if (updateLock && (!isScalar(lockedSpecifier) || lockedSpecifier.value !== specifier || (specifier !== 'catalog:' && !registryVersion))) {
         skip('no matching registry resolution in the lockfile', name)
         continue

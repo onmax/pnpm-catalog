@@ -357,3 +357,38 @@ ${snapshot}`
   assert.ok(read('pnpm-lock.yaml').includes(snapshot))
   assert.match(run.stdout, /local file package/)
 })
+
+test('moves hosted Git dependencies with recorded versions and preserves direct archives', (t) => {
+  const bin = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-migrate-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const hosted = 'github:example/hosted#v1.0.0'
+  const hostedArchive = 'https://codeload.github.com/example/hosted/tar.gz/1234567'
+  const archive = 'https://example.com/plain.tgz'
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ dependencies: { hosted, plain: archive } }))
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: []\n')
+  writeFileSync(join(cwd, 'pnpm-lock.yaml'), `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      hosted: { specifier: '${hosted}', version: '${hostedArchive}' }
+      plain: { specifier: '${archive}', version: '${archive}' }
+packages:
+  'hosted@${hostedArchive}':
+    resolution: { gitHosted: true, tarball: '${hostedArchive}' }
+    version: 1.0.0
+  'plain@${archive}':
+    resolution: { tarball: '${archive}' }
+    version: 1.0.0
+`)
+  const run = spawnSync(process.execPath, [bin], { cwd, encoding: 'utf8' })
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`)
+  assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')).dependencies, {
+    hosted: 'catalog:prod',
+    plain: archive,
+  })
+  const lock = readFileSync(join(cwd, 'pnpm-lock.yaml'), 'utf8')
+  assert.ok(lock.includes(`hosted: { specifier: "catalog:prod", version: '${hostedArchive}' }`))
+  assert.ok(lock.includes(`plain: { specifier: '${archive}', version: '${archive}' }`))
+  assert.match(lock, /catalogs:\s+prod:\s+hosted:\s+specifier: github:example\/hosted#v1\.0\.0\s+version: 1\.0\.0/)
+})
