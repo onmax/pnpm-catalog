@@ -23,5 +23,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           for source in packages/pnpm-catalog/src packages/eslint-plugin-pnpm-catalog; do
+            if git diff --quiet "$BASE" HEAD -- "$source"; then
+              continue
+            fi
             npx --yes vite-doctor@0.9.4 "$source" --strict --no-cache --max-warnings 0 --since "$BASE" --format text
           done
