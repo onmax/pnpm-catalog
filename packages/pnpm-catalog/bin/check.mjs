@@ -44,7 +44,7 @@ function hasManifestIssues(manifest, isRoot, catalogs, analysis) {
         continue
       if (/^catalog:.+/.test(specifier))
         continue
-      if (ALLOWED_PROTOCOLS.some(protocol => specifier.startsWith(protocol)))
+      if (analysis.isBareLocalPath(specifier) || ALLOWED_PROTOCOLS.some(protocol => specifier.startsWith(protocol)))
         continue
       return true
     }

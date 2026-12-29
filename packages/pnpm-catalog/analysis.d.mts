@@ -15,6 +15,7 @@ export interface CatalogOverride {
 
 export function readCatalogs(config: unknown): Catalogs
 export function catalogName(specifier: string): string | undefined
+export function isBareLocalPath(specifier: string): boolean
 export function catalogSpecifier(catalogs: Catalogs, catalog: string, name: string): string | undefined
 export function matchingCatalogs(catalogs: Catalogs, name: string, version: string): string[]
 export function overridePackageName(selector: string): string

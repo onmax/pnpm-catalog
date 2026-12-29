@@ -16,13 +16,14 @@ const valids: ValidTestCase[] = [
     }, null, 2),
   },
   {
-    description: 'Allows workspace, link, and file protocols by default',
+    description: 'Allows workspace, link, file, and bare local paths',
     filename: 'package.json',
     code: JSON.stringify({
       dependencies: {
         '@org/local': 'workspace:*',
         'linked-pkg': 'link:../linked',
         'file-pkg': 'file:../tarball.tgz',
+        'dist-pkg': '../../dist',
       },
     }, null, 2),
   },

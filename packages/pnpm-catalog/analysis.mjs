@@ -20,6 +20,10 @@ export function catalogName(specifier) {
     return specifier.slice('catalog:'.length).trim() || 'default'
 }
 
+export function isBareLocalPath(specifier) {
+  return /^(?:(?:\.{1,2}|~|[a-z]:)?[/\\]|\.{1,2}$)/i.test(specifier)
+}
+
 export function catalogSpecifier(catalogs, catalog, name) {
   const entries = catalogs.get(catalog)
   if (entries && Object.hasOwn(entries, name) && !catalogName(entries[name]))

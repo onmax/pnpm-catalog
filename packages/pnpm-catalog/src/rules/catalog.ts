@@ -1,5 +1,6 @@
 import type { RuleModule } from '../utils/create'
 import type { CatalogRule } from '../utils/rules'
+import { isBareLocalPath } from '../../analysis.mjs'
 import { createEslintRule } from '../utils/create'
 import { iterateDependencies } from '../utils/iterate'
 import { getDepCatalogName } from '../utils/rules'
@@ -105,7 +106,7 @@ export function createCatalogRule(name: string): RuleModule<Options> {
       for (const { packageName, specifier, property, fieldName } of iterateDependencies(context, fields)) {
         if (/^catalog:.+/.test(specifier))
           continue
-        if (allowedProtocols?.some(p => specifier.startsWith(p)))
+        if (isBareLocalPath(specifier) || allowedProtocols?.some(p => specifier.startsWith(p)))
           continue
 
         const workspace = (cachedWorkspace ??= getPnpmWorkspace(context.filename))
