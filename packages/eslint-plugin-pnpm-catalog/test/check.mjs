@@ -312,3 +312,48 @@ snapshots:
   assert.deepEqual(Object.keys(files).map(read), first)
   run(process.execPath, [cli])
 })
+
+test('preserves dependencies of a directory installed through file:', (t) => {
+  const bin = fileURLToPath(new URL('../../pnpm-catalog/bin/migrate.mjs', import.meta.url))
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-migrate-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const snapshot = `packages:
+  local@file:packages/local:
+    dependencies:
+      picocolors: { specifier: ^1.0.0, version: 1.0.1 }
+`
+  const lock = `lockfileVersion: '13.0'
+settings: {}
+projects:
+  .:
+    dependencies:
+      local: { specifier: 'file:packages/local', version: 'file:packages/local' }
+  packages/local:
+    dependencies:
+      picocolors: { specifier: ^1.0.0, version: 1.0.1 }
+    devDependencies:
+      kleur: { specifier: ^4.1.0, version: 4.1.5 }
+  packages/other:
+    dependencies:
+      picocolors: { specifier: ^1.0.0, version: 1.0.1 }
+${snapshot}`
+  const files = {
+    'package.json': '{"dependencies":{"local":"file:packages/local"}}\n',
+    'packages/local/package.json': '{"name":"local","dependencies":{"picocolors":"^1.0.0"},"devDependencies":{"kleur":"^4.1.0"}}\n',
+    'packages/other/package.json': '{"name":"other","dependencies":{"picocolors":"^1.0.0"}}\n',
+    'pnpm-workspace.yaml': 'packages: [packages/*]\n',
+    'pnpm-lock.yaml': lock,
+  }
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true })
+    writeFileSync(join(cwd, file), text)
+  }
+  const run = spawnSync(process.execPath, [bin], { cwd, encoding: 'utf8' })
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`)
+  const read = name => readFileSync(join(cwd, name), 'utf8')
+  assert.match(read('packages/local/package.json'), /"picocolors":"\^1\.0\.0"/)
+  assert.match(read('packages/local/package.json'), /"kleur":"catalog:dev"/)
+  assert.match(read('packages/other/package.json'), /"picocolors":"catalog:prod"/)
+  assert.ok(read('pnpm-lock.yaml').includes(snapshot))
+  assert.match(run.stdout, /local file package/)
+})

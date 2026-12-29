@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { dirname, sep } from 'node:path'
+import { dirname, posix, sep } from 'node:path'
 import process from 'node:process'
 import { parseArgs } from 'node:util'
 import { parseJSON } from 'jsonc-eslint-parser'
@@ -142,6 +142,12 @@ function migrate() {
   if ((!compact && version !== '9.0') || !isMap(lock?.get(importerKey)))
     throw new Error('Catalog migration requires a shared pnpm lockfile in format 9 or 13.')
 
+  const localPackages = new Set()
+  for (const { key, value } of lock.get('packages', true)?.items ?? []) {
+    const directory = compact ? /@file:(.+)$/.exec(key.value)?.[1] : value?.getIn(['resolution', 'directory'])
+    if (typeof directory === 'string')
+      localPackages.add(posix.normalize(directory))
+  }
   const catalogs = readCatalogs(config)
   const overrides = lock.getIn(compact ? ['settings', 'overrides'] : ['overrides'], true)?.toJSON() ?? {}
   const selectors = Object.keys(overrides).map(selector => ({
@@ -168,7 +174,8 @@ function migrate() {
   }
 
   for (const file of workspaceManifests(cwd, config.packages).sort()) {
-    const importer = lock.getIn([importerKey, dirname(file)], true)
+    const directory = dirname(file)
+    const importer = lock.getIn([importerKey, directory], true)
     const source = read(file)
     const entries = declarations(source)
     const active = new Map(entries.map(entry => [entry.name, entry]))
@@ -180,6 +187,11 @@ function migrate() {
         continue
       if (specifier !== 'catalog:' && !isRegistrySpecifier(specifier)) {
         skip('local path or non-registry specifier', name)
+        continue
+      }
+      // pnpm checks published dependencies against the local package snapshot during a frozen install.
+      if (field !== 'devDependencies' && localPackages.has(directory)) {
+        skip('published dependencies of a local file package', name)
         continue
       }
       if (!isMap(importer) || (file === 'package.json' && rootReferences.has(name))) {
