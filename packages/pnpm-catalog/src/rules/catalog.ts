@@ -1,13 +1,15 @@
 import type { RuleModule } from '../utils/create'
 import type { CatalogRule } from '../utils/rules'
+import { getStaticJSONValue } from 'jsonc-eslint-parser'
+import { bareLocalPathProtocol } from '../../analysis.mjs'
 import { createEslintRule } from '../utils/create'
-import { iterateDependencies } from '../utils/iterate'
+import { getPackageJsonRootNode, iterateDependencies } from '../utils/iterate'
 import { getDepCatalogName } from '../utils/rules'
 import { getPnpmWorkspace } from '../utils/workspace'
 
 export type ConflictStrategy = 'new-catalog' | 'overrides' | 'error'
 
-export type MessageIds = 'expectNamedCatalog'
+export type MessageIds = 'expectNamedCatalog' | 'disallowedLocalProtocol'
 export type Options = [
   {
     allowedProtocols?: string[]
@@ -17,6 +19,10 @@ export type Options = [
     customRules?: CatalogRule[]
   },
 ]
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
 
 export function createCatalogRule(name: string): RuleModule<Options> {
   const DEFAULT_FIELDS = [
@@ -89,6 +95,7 @@ export function createCatalogRule(name: string): RuleModule<Options> {
       ],
       messages: {
         expectNamedCatalog: 'Expect to use named catalog instead of plain specifier or generic catalog, got "{{specifier}}" for package "{{packageName}}". It can be moved to catalog `{{targetCatalog}}`.',
+        disallowedLocalProtocol: 'The local dependency "{{packageName}}" uses the disallowed protocol "{{protocol}}".',
       },
     },
     defaultOptions: [{}],
@@ -101,16 +108,27 @@ export function createCatalogRule(name: string): RuleModule<Options> {
         customRules = [],
       } = options || {}
 
+      const meta = getPackageJsonRootNode(context)?.properties.find(({ key }) => key.type === 'JSONLiteral' && key.value === 'dependenciesMeta')
+      const dependenciesMeta = meta && getStaticJSONValue(meta.value)
       let cachedWorkspace: ReturnType<typeof getPnpmWorkspace>
       for (const { packageName, specifier, property, fieldName } of iterateDependencies(context, fields)) {
         if (/^catalog:.+/.test(specifier))
           continue
-        if (allowedProtocols?.some(p => specifier.startsWith(p)))
+        const pathProtocol = bareLocalPathProtocol(specifier)
+        const entry = isRecord(dependenciesMeta) ? dependenciesMeta[packageName] : undefined
+        const localProtocol = pathProtocol === 'link:' && isRecord(entry) && entry.injected === true ? 'file:' : pathProtocol
+        if (allowedProtocols?.some(p => specifier.startsWith(p) || localProtocol?.startsWith(p)))
           continue
 
         const workspace = (cachedWorkspace ??= getPnpmWorkspace(context.filename))
         if (!workspace)
           return {}
+
+        const { loc, range } = property.value
+        if (localProtocol) {
+          context.report({ loc, messageId: 'disallowedLocalProtocol', data: { packageName, protocol: localProtocol } })
+          continue
+        }
 
         const categorizedCatalogName = getDepCatalogName(packageName, fieldName, customRules)
         let targetCatalog = (workspace.getPackageCatalogs(packageName)[0] || categorizedCatalogName)
@@ -124,7 +142,7 @@ export function createCatalogRule(name: string): RuleModule<Options> {
           targetCatalog = resolvedConflicts.newCatalogName
 
         context.report({
-          node: property.value as any,
+          loc,
           messageId: 'expectNamedCatalog',
           data: { specifier, packageName, targetCatalog },
           fix: shouldFix
@@ -133,7 +151,7 @@ export function createCatalogRule(name: string): RuleModule<Options> {
                 workspace.setPackageNoConflicts(targetCatalog, packageName, specifier)
                 workspace.queueWrite()
 
-                return fixer.replaceText(property.value as any, JSON.stringify(`catalog:${targetCatalog}`))
+                return fixer.replaceTextRange(range, JSON.stringify(`catalog:${targetCatalog}`))
               }
             : undefined,
         })

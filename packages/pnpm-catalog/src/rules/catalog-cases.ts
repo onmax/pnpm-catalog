@@ -16,13 +16,15 @@ const valids: ValidTestCase[] = [
     }, null, 2),
   },
   {
-    description: 'Allows workspace, link, and file protocols by default',
+    description: 'Allows workspace, link, file, and bare local paths',
     filename: 'package.json',
     code: JSON.stringify({
       dependencies: {
         '@org/local': 'workspace:*',
         'linked-pkg': 'link:../linked',
         'file-pkg': 'file:../tarball.tgz',
+        'dist-pkg': '../../dist',
+        'archive-pkg': './archive.tgz',
       },
     }, null, 2),
   },
@@ -40,9 +42,57 @@ const valids: ValidTestCase[] = [
       },
     ],
   },
+  {
+    description: 'Allows bare directories when link: is allowed',
+    filename: 'package.json',
+    code: '{"dependencies":{"dist":"../../dist","parent":".."}}',
+    options: [{ allowedProtocols: ['link:'] }],
+  },
+  {
+    description: 'Allows bare archives when file: is allowed',
+    filename: 'package.json',
+    code: '{"dependencies":{"archive":"../archive.tar.gz","second":"package.tgz"}}',
+    options: [{ allowedProtocols: ['file:'] }],
+  },
+  {
+    description: 'Only treats boolean true as injected for bare directories',
+    filename: 'package.json',
+    code: '{"dependencies":{"dist":"../../dist"},"dependenciesMeta":{"dist":{"injected":"false"}}}',
+    options: [{ allowedProtocols: ['link:'] }],
+  },
+  {
+    description: 'Allows injected bare directories when file: is allowed',
+    filename: 'package.json',
+    code: '{"dependencies":{"dist":"../../dist"},"dependenciesMeta":{"dist":{"injected":true}}}',
+    options: [{ allowedProtocols: ['file:'] }],
+  },
 ]
 
 const invalids: InvalidTestCase[] = [
+  {
+    description: 'Reports a bare directory when link: is disallowed',
+    filename: 'package.json',
+    code: '{"dependencies":{"dist":"../../dist"}}',
+    options: [{ allowedProtocols: ['file:'] }],
+    errors: [{ messageId: 'disallowedLocalProtocol' }],
+    output: null,
+  },
+  {
+    description: 'Reports a bare archive when file: is disallowed',
+    filename: 'package.json',
+    code: '{"dependencies":{"archive":"../archive.tar.gz"}}',
+    options: [{ allowedProtocols: ['link:'] }],
+    errors: [{ messageId: 'disallowedLocalProtocol' }],
+    output: null,
+  },
+  {
+    description: 'Reports an injected bare directory when file: is disallowed',
+    filename: 'package.json',
+    code: '{"dependencies":{"dist":"../../dist"},"dependenciesMeta":{"dist":{"injected":true}}}',
+    options: [{ allowedProtocols: ['link:'] }],
+    errors: [{ messageId: 'disallowedLocalProtocol' }],
+    output: null,
+  },
   {
     description: 'Never use a catalog reference as a version',
     filename: 'package.json',

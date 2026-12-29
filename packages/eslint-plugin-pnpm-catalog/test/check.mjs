@@ -49,7 +49,7 @@ test('checks only workspace manifests and never applies fixes', (t) => {
   assert.equal(readFileSync(app, 'utf8'), '{"dependencies":{"vue":"catalog:missing"}}')
 
   writeFileSync(root, '{}')
-  writeFileSync(app, '{"dependencies":{"vue":"catalog:prod","local":"workspace:*"}}')
+  writeFileSync(app, '{"dependencies":{"vue":"catalog:prod","local":"workspace:*","dist":"../../dist"}}')
   const valid = run()
   assert.equal(valid.status, 0, valid.stderr || valid.stdout)
 
