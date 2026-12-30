@@ -32,7 +32,7 @@ pnpm dlx --package pnpm-catalog pnpm-catalog-migrate
 
 The command updates your workspace catalogs, package manifests, and lockfile together. It reuses matching catalog entries and creates separate entries when a package has different ranges or locked versions. It reports dependencies it kept in the manifests and keeps published peer ranges as written.
 
-Migration requires pnpm 9.5 or later and supports shared lockfile formats 9 and 13.
+Migration supports shared lockfile formats 9 and 13. It exits with an error when the workspace pins pnpm earlier than 9.5. The named catalog lint rule skips workspaces pinned to those versions.
 
 ## Vite+ and Oxlint
 
@@ -42,7 +42,7 @@ Migration requires pnpm 9.5 or later and supports shared lockfile formats 9 and 
 vp exec pnpm-catalog-check
 ```
 
-The command reads the package patterns in `pnpm-workspace.yaml` and checks the root and workspace manifests. It reports plain versions and unnamed catalogs in `dependencies` and `devDependencies`, and flags missing catalog entries in dependency fields, root `pnpm.overrides` and workspace YAML `overrides`. An override like `parent>@org/cli@^2` looks up `@org/cli` in the requested catalog. It leaves files unchanged. Use ESLint for automatic fixes.
+The command reads the package patterns in `pnpm-workspace.yaml` and checks the root and workspace manifests. It reports plain versions and unnamed catalogs in `dependencies` and `devDependencies`, and flags missing catalog entries in dependency fields, root `pnpm.overrides` and workspace YAML `overrides`. An override like `parent>@org/cli@^2` looks up `@org/cli` in the requested catalog. It leaves files unchanged. Run the migration to update locked dependencies.
 
 To run both checks with `vp run lint:all`, add this script to the root `package.json`.
 
@@ -88,16 +88,17 @@ export default [
 
 1. `pnpm-catalog/json-enforce-named-catalogs`
 2. `pnpm-catalog/json-valid-catalog-reference`
-3. `pnpm/json-prefer-workspace-settings` (reports only)
+3. `pnpm/json-prefer-workspace-settings` (autofix disabled)
 4. `pnpm-catalog/yaml-valid-catalog-reference`
 5. `pnpm-catalog/yaml-no-unused-catalog-item`
-6. `pnpm/yaml-no-duplicate-catalog-item`
+
+Projects that require each package to appear in only one catalog can enable `pnpm/yaml-no-duplicate-catalog-item`. Migration can put a package in several catalogs to preserve its different ranges or locked versions.
 
 The unused entry check counts catalog references in overrides and in literal `pnx`, `pnpx` and `pnpm dlx` commands in workspace scripts. For example, `pnx shx@catalog: rm -rf dist` uses `shx` from the default catalog. Scripts are never executed. If a member manifest cannot be read, the check skips unused entry reports until it can inspect the whole workspace.
 
 For programmatic checks, see [the standalone analysis API](./packages/pnpm-catalog/README.md#analyze-a-workspace).
 
-With `eslint --fix`, the named catalog rule moves versions into `pnpm-workspace.yaml`. The validator sees those changes immediately and reports missing entries without guessing a version. Move any `pnpm` settings manually so only one rule writes to the workspace file.
+The settings rule reports legacy `pnpm` settings in `package.json`. Move those settings to `pnpm-workspace.yaml` manually.
 
 > This plugin is built on top of the [eslint-plugin-pnpm](https://github.com/antfu/pnpm-workspace-utils/tree/main/packages/eslint-plugin-pnpm)
 
@@ -123,7 +124,7 @@ Array of protocol prefixes that should not be converted to catalogs (e.g., `work
 
 ##### `autofix`
 
-Whether to automatically fix violations by updating both `package.json` and `pnpm-workspace.yaml`.
+Whether to automatically fix violations by updating `package.json` and `pnpm-workspace.yaml`. With a shared lockfile, autofix can move new dependencies and reuse an existing catalog when the effective lockfile specifier stays the same. Run `pnpm install` after adding dependencies. For changes to an existing lockfile specifier, run `pnpm-catalog-migrate` to move the dependency together with its lockfile entry.
 
 ##### `conflicts`
 

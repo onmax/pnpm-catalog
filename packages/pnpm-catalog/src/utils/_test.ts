@@ -19,6 +19,9 @@ vi.mock('../utils/_read', () => {
         ...workspace,
         hasQueue: () => false,
         queueWrite: vi.fn(),
+        hasLockfile: () => false,
+        getLock: () => undefined,
+        getMigrationSettings: () => ({ supported: true, overrideReferences: new Set() }),
       }
     },
     _getWorkspace: () => workspace,

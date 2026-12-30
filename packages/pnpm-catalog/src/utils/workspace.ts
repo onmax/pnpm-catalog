@@ -1,36 +1,48 @@
 import type { PnpmWorkspaceYamlExtended } from './_read'
-import { dirname } from 'pathe'
+import { dirname, relative, resolve } from 'pathe'
 import { findPnpmWorkspace, readPnpmWorkspace } from './_read'
 
 const WORKSPACE_CACHE_TIME = 10_000
 const workspaces: Record<string, PnpmWorkspaceYamlExtended | undefined> = {}
 const workspacePaths = new Map<string, { path: string, foundAt: number }>()
 
-export function getPnpmWorkspace(
-  sourcePath: string,
-): PnpmWorkspaceYamlExtended | undefined {
-  const dir = dirname(sourcePath)
+function workspacePath(dir: string): string | undefined {
   const now = Date.now()
   const cachedPath = workspacePaths.get(dir)
-  let workspacePath: string | undefined
-  if (cachedPath && now - cachedPath.foundAt <= WORKSPACE_CACHE_TIME) {
-    workspacePath = cachedPath.path
-  }
-  else {
-    workspacePath = findPnpmWorkspace(sourcePath)
-    if (workspacePath)
-      workspacePaths.set(dir, { path: workspacePath, foundAt: now })
-  }
-  if (!workspacePath)
+  if (cachedPath && now - cachedPath.foundAt <= WORKSPACE_CACHE_TIME)
+    return cachedPath.path
+  const path = findPnpmWorkspace(resolve(dir, 'package.json'))
+  if (path)
+    workspacePaths.set(dir, { path, foundAt: now })
+  return path
+}
+
+function workspaceAt(path: string): PnpmWorkspaceYamlExtended | undefined {
+  const workspace = workspaces[path]
+  if (workspace && (workspace.hasQueue() || Date.now() - workspace.lastRead <= WORKSPACE_CACHE_TIME))
+    return workspace
+  return workspaces[path] = readPnpmWorkspace(path)
+}
+
+export function getPnpmWorkspace(sourcePath: string): PnpmWorkspaceYamlExtended | undefined {
+  const dir = dirname(sourcePath)
+  const path = workspacePath(dir)
+  if (!path)
     throw new Error('pnpm-workspace.yaml not found')
-  let workspace = workspaces[workspacePath]
-  if (workspace && !workspace.hasQueue() && now - workspace.lastRead > WORKSPACE_CACHE_TIME) {
-    workspaces[workspacePath] = undefined
-    workspace = undefined
-  }
-  if (!workspace) {
-    workspace = readPnpmWorkspace(workspacePath)
-    workspaces[workspacePath] = workspace
+  const workspace = workspaceAt(path)
+  if (workspace?.hasLockfile())
+    return workspace
+
+  // A nested config without its own lockfile can describe a subset of a parent workspace.
+  for (let folder = dirname(path); dirname(folder) !== folder;) {
+    const parentPath = workspacePath(dirname(folder))
+    if (!parentPath)
+      break
+    folder = dirname(parentPath)
+    const ancestor = workspaceAt(parentPath)
+    const importer = relative(folder, dir) || '.'
+    if (ancestor?.getLock()?.importers.has(importer))
+      return ancestor
   }
   return workspace
 }

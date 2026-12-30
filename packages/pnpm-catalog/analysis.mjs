@@ -9,7 +9,10 @@ export function readCatalogs(config) {
       catalogs.set(name, Object.fromEntries(Object.entries(entries).filter(([, value]) => typeof value === 'string')))
   }
   const catalog = config?.catalog
-  add('default', isRecord(catalog?.entries) ? catalog.entries : catalog)
+  if (isRecord(catalog?.entries))
+    add('default', catalog.entries)
+  else
+    add('default', catalog)
   for (const [name, entries] of Object.entries(config?.catalogs ?? {}))
     add(name, entries)
   return catalogs
