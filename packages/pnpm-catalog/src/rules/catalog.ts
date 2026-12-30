@@ -182,8 +182,9 @@ export function createCatalogRule(name: string): RuleModule<Options> {
         // even when the new catalog points at the same exact version.
         const canReuseCatalog = decision && !('reason' in decision) && !decision.lockedSpecifier
           && resolvedConflicts.existingSpecifier === specifier
-        const safeFix = layout === undefined || canReuseCatalog || (layout && !field && !lockedCustomField)
-          || (keep?.unlocked && (!resolvedConflicts.conflicts || conflicts === 'new-catalog'))
+        const unrecorded = keep?.unlocked || (layout && !field && !lockedCustomField)
+        const safeFix = layout === undefined || canReuseCatalog
+          || (unrecorded && (!resolvedConflicts.conflicts || conflicts === 'new-catalog'))
         const shouldFix = autofix && safeFix && specifier !== 'catalog:' && !(conflicts === 'error' && resolvedConflicts.conflicts)
         let messageId: MessageIds = 'expectNamedCatalog'
         if (keep?.mismatch)

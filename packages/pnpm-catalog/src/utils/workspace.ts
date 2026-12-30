@@ -1,9 +1,10 @@
 import type { PnpmWorkspaceYamlExtended } from './_read'
+import { statSync } from 'node:fs'
 import { dirname, relative, resolve } from 'pathe'
 import { findPnpmWorkspace, readPnpmWorkspace } from './_read'
 
 const WORKSPACE_CACHE_TIME = 10_000
-const workspaces = new Map<string, PnpmWorkspaceYamlExtended | undefined>()
+const workspaces = new Map<string, { workspace: PnpmWorkspaceYamlExtended, revision: string }>()
 const workspacePaths = new Map<string, { path: string, foundAt: number }>()
 
 function workspacePath(dir: string): string | undefined {
@@ -17,12 +18,23 @@ function workspacePath(dir: string): string | undefined {
   return path
 }
 
+function revisionOf(path: string): string {
+  const stat = statSync(path, { throwIfNoEntry: false })
+  return stat ? `${stat.mtimeMs}:${stat.size}` : ''
+}
+
 function workspaceAt(path: string): PnpmWorkspaceYamlExtended | undefined {
-  const workspace = workspaces.get(path)
-  if (workspace && (workspace.hasQueue() || Date.now() - workspace.lastRead <= WORKSPACE_CACHE_TIME))
-    return workspace
+  const cached = workspaces.get(path)
+  if (cached?.workspace.hasQueue())
+    return cached.workspace
+  const revision = `${revisionOf(path)}:${revisionOf(resolve(dirname(path), 'package.json'))}`
+  if (cached?.revision === revision && Date.now() - cached.workspace.lastRead <= WORKSPACE_CACHE_TIME)
+    return cached.workspace
   const refreshed = readPnpmWorkspace(path)
-  workspaces.set(path, refreshed)
+  if (refreshed)
+    workspaces.set(path, { workspace: refreshed, revision })
+  else
+    workspaces.delete(path)
   return refreshed
 }
 

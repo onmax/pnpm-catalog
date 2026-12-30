@@ -820,4 +820,30 @@ importers:
   const locked = await lint()
   assert.equal(locked.fix, undefined)
   assert.match(locked.message, /Run `pnpm-catalog-migrate`/)
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ packageManager: 'pnpm@9.0.0', dependencies: { mri: '^1.2.0' } }))
+  assert.equal(await lint(), undefined)
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: []\ncatalogs: {migrated: {mri: ^1.2.0}}\n')
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ dependencies: { mri: 'catalog:migrated' } }))
+  assert.equal(await lint(), undefined)
+})
+
+test('custom peers cannot overwrite a shared catalog with a lockfile', async (t) => {
+  const { ESLint } = await import('eslint')
+  const cwd = mkdtempSync(join(tmpdir(), 'catalog-peer-conflict-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  writeFileSync(join(cwd, 'package.json'), '{"peerDependencies":{"kleur":"^3.0.0"},"devDependencies":{"kleur":"catalog:prod"}}')
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: []\ncatalogs: {prod: {kleur: ^4.1.0}}\n')
+  writeFileSync(join(cwd, 'pnpm-lock.yaml'), `lockfileVersion: '9.0'
+importers:
+  .:
+    devDependencies:
+      kleur: { specifier: 'catalog:prod', version: 4.1.5 }
+`)
+  const eslint = new ESLint({ cwd, overrideConfigFile: true, overrideConfig: [
+    ...configs.recommended,
+    { files: ['package.json'], rules: { 'pnpm-catalog/json-enforce-named-catalogs': ['error', { fields: ['peerDependencies'], conflicts: 'overrides' }] } },
+  ] })
+  const [result] = await eslint.lintFiles('package.json')
+  assert.equal(result.messages.length, 1)
+  assert.equal(result.messages[0].fix, undefined)
 })
