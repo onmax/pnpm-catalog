@@ -86,7 +86,8 @@ async function check() {
     import('../analysis.mjs'),
   ])
 
-  const workspace = parsePnpmWorkspaceYaml(await readFile('pnpm-workspace.yaml', 'utf8'))
+  const yaml = await readFile('pnpm-workspace.yaml', 'utf8')
+  const workspace = parsePnpmWorkspaceYaml(yaml)
   const [error] = workspace.getDocument().errors
   if (error)
     throw error
@@ -97,23 +98,25 @@ async function check() {
   const dirty = []
   for (const reference of analysis.catalogOverrides(config?.overrides)) {
     if (analysis.catalogSpecifier(catalogs, reference.catalog, reference.name) === undefined) {
-      dirty.push('pnpm-workspace.yaml')
+      dirty.push({ filePath: 'pnpm-workspace.yaml', text: yaml })
       break
     }
   }
 
-  const manifestIssues = await Promise.all(manifests.map(async (file) => {
+  const manifestIssues = await Promise.all(manifests.map(async (filePath) => {
+    const text = await readFile(filePath, 'utf8')
     try {
-      const manifest = JSON.parse(await readFile(file, 'utf8'))
-      return hasManifestIssues(manifest, file === 'package.json', catalogs, analysis)
+      if (!hasManifestIssues(JSON.parse(text), filePath === 'package.json', catalogs, analysis))
+        return
     }
     catch {
-      return true
+      // Let ESLint report malformed JSON with its original location.
     }
+    return { filePath, text }
   }))
-  for (let i = 0; i < manifests.length; i++) {
-    if (manifestIssues[i])
-      dirty.push(manifests[i])
+  for (const issue of manifestIssues) {
+    if (issue)
+      dirty.push(issue)
   }
 
   if (!dirty.length)
@@ -141,7 +144,10 @@ async function check() {
       },
     ],
   })
-  const results = await eslint.lintFiles(dirty)
+  const results = []
+  for (const { filePath, text } of dirty)
+    results.push(...await eslint.lintText(text, { filePath }))
+  results.sort((a, b) => a.filePath.localeCompare(b.filePath))
   const formatter = await eslint.loadFormatter('stylish')
   const output = await formatter.format(results)
   if (output)

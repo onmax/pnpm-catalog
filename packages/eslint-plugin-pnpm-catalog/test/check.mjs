@@ -500,3 +500,29 @@ packages:
   )
   assert.deepEqual(references.sort(), ['catalog:prod', 'catalog:prod-2'])
 })
+
+test('checks invalid catalog references from the first read of each manifest', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  mkdirSync(join(cwd, 'app'))
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: [app]\ncatalogs: {ui: {vue: ^3}, tools: {vitest: ^3}}\n')
+  writeFileSync(join(cwd, 'package.json'), '{}')
+  writeFileSync(join(cwd, 'app/package.json'), '{"dependencies":{"vue":"catalog:ui","vitest":"catalog:ui"}}')
+  writeFileSync(join(cwd, 'once.mjs'), `import fs from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
+import { resolve } from 'node:path'
+const read = fs.readFile
+let seen = false
+fs.readFile = (file, ...args) => {
+  if (resolve(String(file)) === resolve('app/package.json')) {
+    if (seen) throw new Error('manifest read twice')
+    seen = true
+  }
+  return read(file, ...args)
+}
+syncBuiltinESMExports()`)
+  const result = spawnSync(process.execPath, ['--import', './once.mjs', cli], { cwd, encoding: 'utf8' })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stdout, /catalog:ui.*vitest/)
+  assert.match(result.stdout, /1 problem/)
+})
