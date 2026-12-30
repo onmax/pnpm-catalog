@@ -20,6 +20,9 @@ export type Options = [
   },
 ]
 
+// ESLint runs a fixer even when it only reports, so the YAML write waits for the fixed manifest.
+const proposed = new Map<string, string>()
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -112,8 +115,13 @@ export function createCatalogRule(name: string): RuleModule<Options> {
       const dependenciesMeta = meta && getStaticJSONValue(meta.value)
       let cachedWorkspace: ReturnType<typeof getPnpmWorkspace>
       for (const { packageName, specifier, property, fieldName } of iterateDependencies(context, fields)) {
-        if (/^catalog:.+/.test(specifier))
+        if (/^catalog:.+/.test(specifier)) {
+          const key = `${context.filename}\0${packageName}\0${specifier}`
+          const version = proposed.get(key)
+          if (version && proposed.delete(key))
+            getPnpmWorkspace(context.filename)?.queueWrite(specifier.slice('catalog:'.length), packageName, version)
           continue
+        }
         const pathProtocol = bareLocalPathProtocol(specifier)
         const entry = isRecord(dependenciesMeta) ? dependenciesMeta[packageName] : undefined
         const localProtocol = pathProtocol === 'link:' && isRecord(entry) && entry.injected === true ? 'file:' : pathProtocol
@@ -147,11 +155,11 @@ export function createCatalogRule(name: string): RuleModule<Options> {
           data: { specifier, packageName, targetCatalog },
           fix: shouldFix
             ? (fixer) => {
-                // ESLint revalidates the manifest before the debounced YAML write.
+                const reference = `catalog:${targetCatalog}`
                 workspace.setPackageNoConflicts(targetCatalog, packageName, specifier)
-                workspace.queueWrite()
+                proposed.set(`${context.filename}\0${packageName}\0${reference}`, specifier)
 
-                return fixer.replaceTextRange(range, JSON.stringify(`catalog:${targetCatalog}`))
+                return fixer.replaceTextRange(range, JSON.stringify(reference))
               }
             : undefined,
         })

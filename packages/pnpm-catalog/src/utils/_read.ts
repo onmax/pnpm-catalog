@@ -8,7 +8,7 @@ export interface PnpmWorkspaceYamlExtended extends PnpmWorkspaceYaml {
   filepath: string
   lastRead: number
   hasQueue: () => boolean
-  queueWrite: () => void
+  queueWrite: (catalog: string, packageName: string, specifier: string) => void
 }
 
 export function findPnpmWorkspace(sourceFile: string): string | undefined {
@@ -22,16 +22,20 @@ export function readPnpmWorkspace(
 ): PnpmWorkspaceYamlExtended | undefined {
   const content = fs.readFileSync(filepath, 'utf-8')
   const workspace = parsePnpmWorkspaceYaml(content)
+  // `workspace` also holds entries ESLint only proposed. This copy holds the ones a manifest uses.
+  const applied = parsePnpmWorkspaceYaml(content)
 
   let queueTimer: ReturnType<typeof setTimeout> | undefined
   const hasQueue = (): boolean => queueTimer != null
-  const queueWrite = (): void => {
+  const queueWrite: PnpmWorkspaceYamlExtended['queueWrite'] = (...entry) => {
+    workspace.setPackageNoConflicts(...entry)
+    applied.setPackageNoConflicts(...entry)
     if (queueTimer != null)
       clearTimeout(queueTimer)
     queueTimer = setTimeout(() => {
       queueTimer = undefined
-      if (workspace.hasChanged())
-        fs.writeFileSync(filepath, workspace.toString())
+      if (applied.hasChanged())
+        fs.writeFileSync(filepath, applied.toString())
     }, 1000)
   }
 

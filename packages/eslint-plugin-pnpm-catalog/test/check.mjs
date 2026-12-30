@@ -75,7 +75,7 @@ test('a workspace file without packages covers only the root manifest, as in pnp
   assert.match(listed.stdout, /nested/)
 })
 
-test('recommended fixes preserve versions in named catalogs on the first run', (t) => {
+test('recommended fixes preserve versions in named catalogs on the first run and a report writes nothing', (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   const eslint = fileURLToPath(new URL('./bin/eslint.js', import.meta.resolve('eslint/package.json')))
@@ -86,6 +86,12 @@ test('recommended fixes preserve versions in named catalogs on the first run', (
   writeFileSync(app, '{"dependencies":{"vue":"^3.5.0"},"devDependencies":{"vitest":"^3.0.0"}}')
   writeFileSync(join(cwd, 'eslint.config.mjs'), `import { configs } from '${import.meta.resolve('eslint-plugin-pnpm-catalog')}'
 export default configs.recommended`)
+
+  const before = { manifest: readFileSync(app, 'utf8'), yaml: readFileSync(workspace, 'utf8') }
+  const report = spawnSync(process.execPath, [eslint, 'apps/web/package.json'], { cwd, encoding: 'utf8' })
+  assert.equal(report.status, 1, report.stderr + report.stdout)
+  assert.match(report.stdout, /2 errors and 0 warnings potentially fixable/)
+  assert.deepEqual({ manifest: readFileSync(app, 'utf8'), yaml: readFileSync(workspace, 'utf8') }, before)
 
   function fix() {
     const result = spawnSync(process.execPath, [eslint, '--fix', 'apps/web/package.json'], { cwd, encoding: 'utf8' })
