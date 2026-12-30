@@ -3,7 +3,7 @@ import { dirname, relative, resolve } from 'pathe'
 import { findPnpmWorkspace, readPnpmWorkspace } from './_read'
 
 const WORKSPACE_CACHE_TIME = 10_000
-const workspaces: Record<string, PnpmWorkspaceYamlExtended | undefined> = {}
+const workspaces = new Map<string, PnpmWorkspaceYamlExtended | undefined>()
 const workspacePaths = new Map<string, { path: string, foundAt: number }>()
 
 function workspacePath(dir: string): string | undefined {
@@ -18,10 +18,12 @@ function workspacePath(dir: string): string | undefined {
 }
 
 function workspaceAt(path: string): PnpmWorkspaceYamlExtended | undefined {
-  const workspace = workspaces[path]
+  const workspace = workspaces.get(path)
   if (workspace && (workspace.hasQueue() || Date.now() - workspace.lastRead <= WORKSPACE_CACHE_TIME))
     return workspace
-  return workspaces[path] = readPnpmWorkspace(path)
+  const refreshed = readPnpmWorkspace(path)
+  workspaces.set(path, refreshed)
+  return refreshed
 }
 
 export function getPnpmWorkspace(sourcePath: string): PnpmWorkspaceYamlExtended | undefined {

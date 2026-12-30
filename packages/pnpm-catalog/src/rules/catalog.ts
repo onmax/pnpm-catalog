@@ -135,7 +135,7 @@ export function createCatalogRule(name: string): RuleModule<Options> {
         const pathProtocol = bareLocalPathProtocol(specifier)
         if (allowedProtocols.some(protocol => specifier.startsWith(protocol)))
           continue
-        manifest ??= getStaticJSONValue(root) as NonNullable<typeof manifest>
+        manifest ??= getStaticJSONValue(root)
         const { dependenciesMeta } = manifest
         const entry = pathProtocol && isRecord(dependenciesMeta) ? dependenciesMeta[packageName] : undefined
         const localProtocol = pathProtocol === 'link:' && isRecord(entry) && entry.injected === true ? 'file:' : pathProtocol
