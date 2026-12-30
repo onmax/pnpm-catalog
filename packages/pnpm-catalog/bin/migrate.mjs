@@ -1,26 +1,22 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { dirname, posix, sep } from 'node:path'
+import { dirname, sep } from 'node:path'
 import process from 'node:process'
 import { parseArgs } from 'node:util'
 import { parseJSON } from 'jsonc-eslint-parser'
-import { isMap, isScalar } from 'yaml'
-import { catalogName, catalogSpecifier, overridePackageName, readCatalogs } from '../analysis.mjs'
+import { isMap } from 'yaml'
+import { catalogName, catalogSpecifier, readCatalogs } from '../analysis.mjs'
 import { getDepCatalogName } from '../dist/catalog-rules.mjs'
+import { lockfileDocument, MIGRATION_FIELDS, migrationDecision, migrationLock, overrideReferences, registryVersion, supportsCatalogs } from '../dist/migration.mjs'
 import { workspaceManifests } from './manifests.mjs'
 import { addMappings, applyEdits, documents } from './source-edits.mjs'
 
-const FIELDS = [
-  'devDependencies',
-  'dependencies',
-  'optionalDependencies',
-]
 const WORKSPACE = 'pnpm-workspace.yaml'
 const LOCKFILE = 'pnpm-lock.yaml'
 
 function declarations(source) {
   const properties = parseJSON(source).body[0]?.expression?.properties ?? []
-  return FIELDS.flatMap((field) => {
+  return MIGRATION_FIELDS.flatMap((field) => {
     const section = properties.find(({ key }) => (key.value ?? key.name) === field)?.value
     return (section?.properties ?? []).flatMap(({ key, value }) =>
       typeof value.value === 'string'
@@ -28,16 +24,6 @@ function declarations(source) {
         : [],
     )
   })
-}
-
-function versionOf(reference) {
-  // Catalog snapshots store registry versions. Importers keep their peer and patch suffixes.
-  return /^(?:(?:npm:)?(?:@[\w.-]+\/)?[\w.-]+@)?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)(?:\(|$)/.exec(reference)?.[1]
-}
-
-function isRegistrySpecifier(specifier) {
-  return /^(?:npm:(?:@[\w.-]+\/)?[\w.-]+(?:@[\w*~^<>=. |+-]*)?|[\w*~^<>=. |+-]*)$/.test(specifier)
-    && specifier !== '.' && specifier !== '..'
 }
 
 function pendingEntry(additions, catalog, name, value) {
@@ -53,7 +39,7 @@ function addCatalog(catalogs, additions, lockAdditions, lock, catalogPath, { nam
       continue
     const entry = snapshot(candidate)
     const matches = typeof entry === 'string'
-      ? entry === specifier && versionOf(entry) === version
+      ? entry === specifier && registryVersion(entry) === version
       : entry?.specifier === specifier && entry.version === version
     if (!version || entry === undefined || matches) {
       catalog = candidate
@@ -126,49 +112,20 @@ function migrate() {
   }
 
   const root = JSON.parse(read('package.json').replace(/^\uFEFF/, ''))
-  const manager = root.devEngines?.packageManager
-  const pin = root.packageManager?.match(/^pnpm@(.+)/)?.[1]
-    ?? (manager?.name === 'pnpm' ? manager.version : undefined)
-    ?? root.engines?.pnpm
-  const [, major, minor] = /^(\d+)\.(\d+)\.\d+/.exec(pin) ?? []
-  if (Number(major) < 9 || (Number(major) === 9 && Number(minor) < 5))
+  if (!supportsCatalogs(root))
     throw new Error('Catalog migration requires pnpm 9.5 or later. This workspace pins an earlier version.')
 
   const workspace = documents(read(WORKSPACE))[0]
   const config = workspace?.toJSON() ?? {}
-  const lock = documents(read(LOCKFILE)).at(-1)
-  const version = String(lock?.get('lockfileVersion'))
-  const compact = version === '13.0'
-  const importerKey = compact ? 'projects' : 'importers'
-  const catalogPath = compact ? ['settings', 'catalogs'] : ['catalogs']
-  if ((!compact && version !== '9.0') || !isMap(lock?.get(importerKey)))
+  const lock = lockfileDocument(read(LOCKFILE))
+  const layout = migrationLock(lock)
+  if (!layout)
     throw new Error('Catalog migration requires a shared pnpm lockfile in format 9 or 13.')
+  const { compact, catalogPath } = layout
 
-  const localPackages = new Set()
-  const gitReferences = new Map()
-  for (const { key, value } of lock.get('packages', true)?.items ?? []) {
-    // A Git catalog snapshot stores the package version without the commit.
-    if (!compact && value?.getIn(['resolution', 'gitHosted']) === true) {
-      const name = key.value.slice(0, key.value.indexOf('@', 1))
-      const identity = `${name}@${versionOf(value.get('version'))}`
-      gitReferences.set(identity, (gitReferences.get(identity) ?? 0) + 1)
-    }
-    const directory = compact ? /@file:(.+)$/.exec(key.value)?.[1] : value?.getIn(['resolution', 'directory'])
-    if (typeof directory === 'string')
-      localPackages.add(posix.normalize(directory))
-  }
   const hasV9Catalogs = !compact && isMap(lock.get('catalogs', true))
   const catalogs = readCatalogs(config)
-  const overrides = lock.getIn(compact ? ['settings', 'overrides'] : ['overrides'], true)?.toJSON() ?? {}
-  const selectors = Object.keys(overrides).map(selector => ({
-    selector,
-    name: overridePackageName(selector),
-    parent: selector.slice(0, selector.search(/[^ |@]>/) + 1),
-  }))
-  const rootReferences = new Set([
-    ...Object.values(root.pnpm?.overrides ?? {}),
-    ...Object.values(config.overrides ?? {}),
-  ].filter(value => typeof value === 'string' && value.startsWith('$')).map(value => value.slice(1)))
+  const rootReferences = overrideReferences(root, config.overrides)
   const additions = Object.create(null)
   const lockAdditions = Object.create(null)
   const lockEdits = []
@@ -185,54 +142,24 @@ function migrate() {
 
   for (const file of workspaceManifests(cwd, config.packages).sort()) {
     const directory = dirname(file)
-    const importer = lock.getIn([importerKey, directory], true)
     const source = read(file)
     const entries = declarations(source)
-    const active = new Map(entries.map(entry => [entry.name, entry]))
-    const projectName = JSON.parse(source.replace(/^\uFEFF/, '')).name
+    const manifest = JSON.parse(source.replace(/^\uFEFF/, ''))
     const edits = []
     for (const entry of entries) {
-      const { name, field, specifier, range } = entry
+      const { name, specifier, range } = entry
       if (catalogName(specifier) && specifier !== 'catalog:')
         continue
-      // pnpm checks published dependencies against the local package snapshot during a frozen install.
-      if (field !== 'devDependencies' && localPackages.has(directory)) {
-        skip('published dependencies of a local file package', name)
+      if (file === 'package.json' && rootReferences.has(name)) {
+        skip('referenced by an override', name)
         continue
       }
-      if (!isMap(importer) || (file === 'package.json' && rootReferences.has(name))) {
-        skip('missing importer or referenced by an override', name)
+      const decision = migrationDecision(layout, directory, manifest, entry)
+      if ('reason' in decision) {
+        skip(decision.reason, name)
         continue
       }
-      if (selectors.some(item => item.name === name && item.selector !== name
-        && (!item.parent || item.parent === projectName || item.parent.startsWith(`${projectName}@`)))) {
-        skip('scoped override', name)
-        continue
-      }
-
-      const dependency = importer.getIn([field, name], true)
-      const lockedSpecifier = isMap(dependency) ? dependency.get('specifier', true) : dependency
-      const shadowed = active.get(name) !== entry
-      const overridden = Object.hasOwn(overrides, name)
-      const updateLock = !shadowed && !overridden
-      const lockedVersion = isMap(dependency) ? dependency.get('version') ?? lockedSpecifier?.value : lockedSpecifier?.value
-      let registryVersion = versionOf(lockedVersion)
-      if (specifier !== 'catalog:' && !isRegistrySpecifier(specifier)) {
-        const snapshot = !compact && updateLock && lock.getIn(['packages', `${name}@${lockedVersion}`], true)
-        if (!snapshot || snapshot.getIn(['resolution', 'gitHosted']) !== true) {
-          skip('local path or non-registry specifier', name)
-          continue
-        }
-        registryVersion = versionOf(snapshot.get('version'))
-        if (gitReferences.get(`${name}@${registryVersion}`) > 1) {
-          skip('different locked Git references', name)
-          continue
-        }
-      }
-      if (updateLock && (!isScalar(lockedSpecifier) || lockedSpecifier.value !== specifier || (specifier !== 'catalog:' && !registryVersion))) {
-        skip('no matching registry resolution in the lockfile', name)
-        continue
-      }
+      const { lockedSpecifier, version } = decision
       if (specifier === 'catalog:' && catalogSpecifier(catalogs, 'default', name) === undefined) {
         skip('missing default catalog entry', name)
         continue
@@ -240,8 +167,8 @@ function migrate() {
 
       const target = specifier === 'catalog:'
         ? 'catalog:default'
-        : addCatalog(catalogs, additions, lockAdditions, lock, catalogPath, entry, updateLock ? registryVersion : undefined)
-      if (updateLock) {
+        : addCatalog(catalogs, additions, lockAdditions, lock, catalogPath, entry, version)
+      if (lockedSpecifier) {
         const rendered = hasV9Catalogs && /^catalog:[\w.-]+$/.test(target) ? target : JSON.stringify(target)
         lockEdits.push([lockedSpecifier.range[0], lockedSpecifier.range[1], rendered])
       }
@@ -266,7 +193,7 @@ function migrate() {
   }
   if (lockEdits.length) {
     const updated = applyEdits(read(LOCKFILE), lockEdits)
-    documents(updated)
+    lockfileDocument(updated)
     changes.set(LOCKFILE, updated)
   }
 

@@ -46,7 +46,6 @@ const yamlConfig: Linter.Config = {
   rules: {
     'pnpm-catalog/yaml-valid-catalog-reference': 'error',
     'pnpm-catalog/yaml-no-unused-catalog-item': 'error',
-    'pnpm/yaml-no-duplicate-catalog-item': 'error',
   },
 }
 

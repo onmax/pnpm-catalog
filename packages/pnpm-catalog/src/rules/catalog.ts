@@ -1,15 +1,19 @@
+import type { PnpmWorkspaceYamlExtended } from '../utils/_read'
 import type { RuleModule } from '../utils/create'
 import type { CatalogRule } from '../utils/rules'
 import { getStaticJSONValue } from 'jsonc-eslint-parser'
-import { bareLocalPathProtocol } from '../../analysis.mjs'
+import { dirname, relative } from 'pathe'
+import { bareLocalPathProtocol, catalogSpecifier, readCatalogs } from '../../analysis.mjs'
 import { createEslintRule } from '../utils/create'
 import { getPackageJsonRootNode, iterateDependencies } from '../utils/iterate'
+import { MIGRATION_FIELDS, migrationDecision, recordsCustomField } from '../utils/migration'
 import { getDepCatalogName } from '../utils/rules'
 import { getPnpmWorkspace } from '../utils/workspace'
 
 export type ConflictStrategy = 'new-catalog' | 'overrides' | 'error'
 
-export type MessageIds = 'expectNamedCatalog' | 'disallowedLocalProtocol'
+export type MessageIds = 'expectNamedCatalog' | 'expectNamedCatalogWithLockfile' | 'outdatedLockfile' | 'lockedPeer' | 'disallowedLocalProtocol'
+const EXPECT_NAMED_CATALOG = 'Expect to use named catalog instead of plain specifier or generic catalog, got "{{specifier}}" for package "{{packageName}}". It can be moved to catalog `{{targetCatalog}}`.'
 export type Options = [
   {
     allowedProtocols?: string[]
@@ -97,7 +101,10 @@ export function createCatalogRule(name: string): RuleModule<Options> {
         },
       ],
       messages: {
-        expectNamedCatalog: 'Expect to use named catalog instead of plain specifier or generic catalog, got "{{specifier}}" for package "{{packageName}}". It can be moved to catalog `{{targetCatalog}}`.',
+        expectNamedCatalog: EXPECT_NAMED_CATALOG,
+        expectNamedCatalogWithLockfile: `${EXPECT_NAMED_CATALOG} Run \`pnpm-catalog-migrate\` to update the lockfile as well.`,
+        outdatedLockfile: `${EXPECT_NAMED_CATALOG} Run \`pnpm install\` first to update the lockfile, then run \`pnpm-catalog-migrate\`.`,
+        lockedPeer: `${EXPECT_NAMED_CATALOG} pnpm uses this peer range in the lockfile. Add the peer to devDependencies and run \`pnpm install\` before using a catalog here.`,
         disallowedLocalProtocol: 'The local dependency "{{packageName}}" uses the disallowed protocol "{{protocol}}".',
       },
     },
@@ -111,9 +118,12 @@ export function createCatalogRule(name: string): RuleModule<Options> {
         customRules = [],
       } = options || {}
 
-      const meta = getPackageJsonRootNode(context)?.properties.find(({ key }) => key.type === 'JSONLiteral' && key.value === 'dependenciesMeta')
-      const dependenciesMeta = meta && getStaticJSONValue(meta.value)
+      const root = getPackageJsonRootNode(context)
+      if (!root)
+        return {}
+      let manifest: { name?: string, dependenciesMeta?: unknown } | undefined
       let cachedWorkspace: ReturnType<typeof getPnpmWorkspace>
+      let layout: ReturnType<PnpmWorkspaceYamlExtended['getLock']> | false = false
       for (const { packageName, specifier, property, fieldName } of iterateDependencies(context, fields)) {
         if (/^catalog:.+/.test(specifier)) {
           const key = `${context.filename}\0${packageName}\0${specifier}`
@@ -123,9 +133,13 @@ export function createCatalogRule(name: string): RuleModule<Options> {
           continue
         }
         const pathProtocol = bareLocalPathProtocol(specifier)
-        const entry = isRecord(dependenciesMeta) ? dependenciesMeta[packageName] : undefined
+        if (allowedProtocols.some(protocol => specifier.startsWith(protocol)))
+          continue
+        manifest ??= getStaticJSONValue(root)
+        const { dependenciesMeta } = manifest
+        const entry = pathProtocol && isRecord(dependenciesMeta) ? dependenciesMeta[packageName] : undefined
         const localProtocol = pathProtocol === 'link:' && isRecord(entry) && entry.injected === true ? 'file:' : pathProtocol
-        if (allowedProtocols?.some(p => specifier.startsWith(p) || localProtocol?.startsWith(p)))
+        if (localProtocol && allowedProtocols.some(protocol => localProtocol.startsWith(protocol)))
           continue
 
         const workspace = (cachedWorkspace ??= getPnpmWorkspace(context.filename))
@@ -137,21 +151,51 @@ export function createCatalogRule(name: string): RuleModule<Options> {
           context.report({ loc, messageId: 'disallowedLocalProtocol', data: { packageName, protocol: localProtocol } })
           continue
         }
+        const directory = relative(dirname(workspace.filepath), dirname(context.filename)) || '.'
+        const settings = workspace.getMigrationSettings()
+        if (!settings.supported || (directory === '.' && settings.overrideReferences.has(packageName)))
+          continue
+        if (layout === false)
+          layout = workspace.getLock()
+        const field = MIGRATION_FIELDS.find(field => field === fieldName)
+        const decision = layout && field ? migrationDecision(layout, directory, manifest, { name: packageName, field, specifier }) : undefined
+        const keep = decision && 'reason' in decision ? decision : undefined
+        if (keep && !keep.unlocked && !keep.mismatch)
+          continue
+        if (layout && field && !keep?.unlocked && specifier === 'catalog:'
+          && catalogSpecifier(readCatalogs(workspace.toJSON()), 'default', packageName) === undefined) {
+          continue
+        }
+        const lockedCustomField = layout && !field && recordsCustomField(layout, directory, manifest, fieldName, packageName)
 
-        const categorizedCatalogName = getDepCatalogName(packageName, fieldName, customRules)
-        let targetCatalog = (workspace.getPackageCatalogs(packageName)[0] || categorizedCatalogName)
+        const catalogNames = workspace.getPackageCatalogs(packageName)
+        let targetCatalog = catalogNames[0] || getDepCatalogName(packageName, fieldName, customRules)
         const resolvedConflicts = workspace.hasSpecifierConflicts(targetCatalog, packageName, specifier)
+        if (conflicts === 'new-catalog' && resolvedConflicts.conflicts) {
+          const suggestedName = resolvedConflicts.newCatalogName
+          targetCatalog = suggestedName
+          for (let suffix = 2; workspace.hasSpecifierConflicts(targetCatalog, packageName, specifier).conflicts; suffix++)
+            targetCatalog = `${suggestedName}_${suffix}`
+        }
 
-        let shouldFix = autofix && specifier !== 'catalog:'
-        if (conflicts === 'error' && resolvedConflicts.conflicts)
-          shouldFix = false
-
-        if (conflicts === 'new-catalog' && resolvedConflicts.conflicts)
-          targetCatalog = resolvedConflicts.newCatalogName
-
+        // Changing an effective importer specifier can re-resolve other dependencies,
+        // even when the new catalog points at the same exact version.
+        const canReuseCatalog = decision && !('reason' in decision) && !decision.lockedSpecifier
+          && resolvedConflicts.existingSpecifier === specifier
+        const unrecorded = keep?.unlocked || (layout && !field && !lockedCustomField)
+        const safeFix = layout === undefined || canReuseCatalog
+          || (unrecorded && (!resolvedConflicts.conflicts || conflicts === 'new-catalog'))
+        const shouldFix = autofix && safeFix && specifier !== 'catalog:' && !(conflicts === 'error' && resolvedConflicts.conflicts)
+        let messageId: MessageIds = 'expectNamedCatalog'
+        if (keep?.mismatch)
+          messageId = 'outdatedLockfile'
+        else if (lockedCustomField)
+          messageId = 'lockedPeer'
+        else if (layout === null || (layout && field && !keep?.unlocked && (!safeFix || specifier === 'catalog:')))
+          messageId = 'expectNamedCatalogWithLockfile'
         context.report({
           loc,
-          messageId: 'expectNamedCatalog',
+          messageId,
           data: { specifier, packageName, targetCatalog },
           fix: shouldFix
             ? (fixer) => {
