@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { findUpSync } from 'find-up-simple'
 import { dirname } from 'pathe'
 import { parsePnpmWorkspaceYaml } from 'pnpm-workspace-yaml'
+import { readCatalogs } from '../../analysis.mjs'
 import { lockfileDocument, migrationLock, overrideReferences, supportsCatalogs } from './migration'
 
 type Lock = ReturnType<typeof migrationLock> | null
@@ -36,6 +37,7 @@ export interface PnpmWorkspaceYamlExtended extends PnpmWorkspaceYaml {
   queueWrite: (catalog: string, packageName: string, specifier: string) => void
   hasLockfile: () => boolean
   getLock: () => Lock
+  getCatalogs: () => ReturnType<typeof readCatalogs>
   getMigrationSettings: () => { supported: boolean, overrideReferences: Set<string> }
 }
 
@@ -75,10 +77,16 @@ export function readPnpmWorkspace(
     return migrationSettings
   }
 
+  let catalogs: ReturnType<typeof readCatalogs> | undefined
+  const setPackageNoConflicts: PnpmWorkspaceYaml['setPackageNoConflicts'] = (...entry) => {
+    workspace.setPackageNoConflicts(...entry)
+    catalogs = undefined
+  }
+
   let queueTimer: ReturnType<typeof setTimeout> | undefined
   const hasQueue = (): boolean => queueTimer != null
   const queueWrite: PnpmWorkspaceYamlExtended['queueWrite'] = (...entry) => {
-    workspace.setPackageNoConflicts(...entry)
+    setPackageNoConflicts(...entry)
     applied.setPackageNoConflicts(...entry)
     if (queueTimer != null)
       clearTimeout(queueTimer)
@@ -93,6 +101,8 @@ export function readPnpmWorkspace(
     filepath,
     lastRead: Date.now(),
     ...workspace,
+    setPackageNoConflicts,
+    getCatalogs: () => catalogs ??= readCatalogs(workspace.toJSON()),
     hasQueue,
     queueWrite,
     hasLockfile: () => fs.existsSync(lockPath),

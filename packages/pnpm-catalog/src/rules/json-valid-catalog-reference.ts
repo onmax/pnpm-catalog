@@ -1,6 +1,6 @@
 import type { Catalogs } from '../../analysis.mjs'
 import { dirname, resolve } from 'pathe'
-import { catalogName, catalogSpecifier, overridePackageName, readCatalogs } from '../../analysis.mjs'
+import { catalogName, catalogSpecifier, overridePackageName } from '../../analysis.mjs'
 import { createEslintRule } from '../utils/create'
 import { iterateDependencies } from '../utils/iterate'
 import { DEPS_FIELDS } from '../utils/rules'
@@ -30,7 +30,7 @@ export default createEslintRule<[], 'invalidCatalog'>({
         const workspace = getPnpmWorkspace(context.filename)
         if (!workspace)
           return {}
-        catalogs = readCatalogs(workspace.toJSON())
+        catalogs = workspace.getCatalogs()
         rootManifest = resolve(context.filename) === resolve(dirname(workspace.filepath), 'package.json')
       }
       if (fieldName === 'pnpm.overrides' && !rootManifest)
