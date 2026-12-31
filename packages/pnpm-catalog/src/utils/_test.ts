@@ -5,6 +5,7 @@ import { run as _run } from 'eslint-vitest-rule-tester'
 import jsoncParser from 'jsonc-eslint-parser'
 import { parsePnpmWorkspaceYaml } from 'pnpm-workspace-yaml'
 import { vi } from 'vitest'
+import { readCatalogs } from '../../analysis.mjs'
 // @ts-expect-error mocked function
 import { _getWorkspace, _reset } from './_read'
 
@@ -21,6 +22,7 @@ vi.mock('../utils/_read', () => {
         queueWrite: vi.fn(),
         hasLockfile: () => false,
         getLock: () => undefined,
+        getCatalogs: () => readCatalogs(workspace.toJSON()),
         getMigrationSettings: () => ({ supported: true, overrideReferences: new Set() }),
       }
     },

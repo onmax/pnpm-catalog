@@ -3,7 +3,7 @@ import type { RuleModule } from '../utils/create'
 import type { CatalogRule } from '../utils/rules'
 import { getStaticJSONValue } from 'jsonc-eslint-parser'
 import { dirname, relative } from 'pathe'
-import { bareLocalPathProtocol, catalogSpecifier, readCatalogs } from '../../analysis.mjs'
+import { bareLocalPathProtocol, catalogSpecifier } from '../../analysis.mjs'
 import { createEslintRule } from '../utils/create'
 import { getPackageJsonRootNode, iterateDependencies } from '../utils/iterate'
 import { MIGRATION_FIELDS, migrationDecision, recordsCustomField } from '../utils/migration'
@@ -163,7 +163,7 @@ export function createCatalogRule(name: string): RuleModule<Options> {
         if (keep && !keep.unlocked && !keep.mismatch)
           continue
         if (layout && field && !keep?.unlocked && specifier === 'catalog:'
-          && catalogSpecifier(readCatalogs(workspace.toJSON()), 'default', packageName) === undefined) {
+          && catalogSpecifier(workspace.getCatalogs(), 'default', packageName) === undefined) {
           continue
         }
         const lockedCustomField = layout && !field && recordsCustomField(layout, directory, manifest, fieldName, packageName)
