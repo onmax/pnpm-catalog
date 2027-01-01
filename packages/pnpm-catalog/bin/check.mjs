@@ -184,36 +184,31 @@ async function check() {
   for (const { filePath, text } of dirty) {
     const fullPath = resolve(filePath)
     const messages = []
-    if (filePath === 'pnpm-workspace.yaml') {
-      try {
-        const { ast } = parseYAML(text, { filePath: fullPath })
-        messages.push(...runRule(yamlValidCatalogReference, 'pnpm-catalog/yaml-valid-catalog-reference', fullPath, ast))
-      }
-      catch (parseError) {
-        messages.push({
-          line: parseError.lineNumber ?? 0,
-          column: parseError.column ?? 0,
-          message: `Parsing error: ${parseError.message}`,
-          ruleId: '',
-        })
-      }
+    const isWorkspace = filePath === 'pnpm-workspace.yaml'
+    const parse = isWorkspace ? parseYAML : parseJSON
+    let ast
+    try {
+      ast = parse(text, { filePath: fullPath }).ast
+    }
+    catch (parseError) {
+      messages.push({
+        line: parseError.lineNumber ?? 0,
+        column: parseError.column ?? 0,
+        message: `Parsing error: ${parseError.message}`,
+        ruleId: '',
+      })
+      results.push({ filePath: fullPath, messages })
+      continue
+    }
+
+    if (isWorkspace) {
+      messages.push(...runRule(yamlValidCatalogReference, 'pnpm-catalog/yaml-valid-catalog-reference', fullPath, ast))
     }
     else {
-      try {
-        const { ast } = parseJSON(text, { filePath: fullPath })
-        messages.push(
-          ...runRule(jsonEnforceNamedCatalogs, 'pnpm-catalog/json-enforce-named-catalogs', fullPath, ast, [{ autofix: false }]),
-          ...runRule(jsonValidCatalogReference, 'pnpm-catalog/json-valid-catalog-reference', fullPath, ast),
-        )
-      }
-      catch (parseError) {
-        messages.push({
-          line: parseError.lineNumber ?? 0,
-          column: parseError.column ?? 0,
-          message: `Parsing error: ${parseError.message}`,
-          ruleId: '',
-        })
-      }
+      messages.push(
+        ...runRule(jsonEnforceNamedCatalogs, 'pnpm-catalog/json-enforce-named-catalogs', fullPath, ast, [{ autofix: false }]),
+        ...runRule(jsonValidCatalogReference, 'pnpm-catalog/json-valid-catalog-reference', fullPath, ast),
+      )
     }
     messages.sort((a, b) => (a.line - b.line) || (a.column - b.column))
     results.push({ filePath: fullPath, messages })
