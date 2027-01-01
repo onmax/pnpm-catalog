@@ -56,7 +56,7 @@ To run both checks with `vp run lint:all`, add this script to the root `package.
 
 ## ESLint
 
-Install `eslint` and `eslint-plugin-pnpm` alongside `pnpm-catalog` (or install `eslint-plugin-pnpm-catalog` directly):
+Install `eslint` and `eslint-plugin-pnpm` alongside `pnpm-catalog`.
 
 ```sh
 pnpm add -Dw eslint@9 eslint-plugin-pnpm@^0.3.1
