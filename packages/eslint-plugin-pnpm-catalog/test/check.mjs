@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import util from 'node:util'
 import legacy, { configs, plugin } from 'eslint-plugin-pnpm-catalog'
 import catalog from 'pnpm-catalog'
 import { documents } from '../../pnpm-catalog/bin/source-edits.mjs'
@@ -909,6 +910,11 @@ else
     env: { ...process.env, FORCE_COLOR: '1' },
   })
   assert.equal(colored.status, 1)
-  assert.ok(colored.stdout.includes('\x1B[31merror\x1B[39m'))
-  assert.ok(colored.stdout.includes('\x1B[2m3:15\x1B[22m'))
+  if (util.styleText) {
+    assert.ok(colored.stdout.includes('\x1B[31merror\x1B[39m'))
+    assert.ok(colored.stdout.includes('\x1B[2m3:15\x1B[22m'))
+  }
+  else {
+    assert.equal(colored.stdout, plain.stdout)
+  }
 })
