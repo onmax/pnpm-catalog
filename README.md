@@ -56,6 +56,12 @@ To run both checks with `vp run lint:all`, add this script to the root `package.
 
 ## ESLint
 
+Install `eslint` and `eslint-plugin-pnpm` alongside `pnpm-catalog` (or install `eslint-plugin-pnpm-catalog` directly):
+
+```sh
+pnpm add -Dw eslint eslint-plugin-pnpm
+```
+
 The recommended flat config checks package manifests and the workspace YAML.
 
 ```js

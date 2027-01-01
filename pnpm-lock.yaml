@@ -114,11 +114,8 @@ importers:
   packages/pnpm-catalog:
     dependencies:
       eslint:
-        specifier: catalog:lint
+        specifier: ^9.0.0
         version: 9.28.0(jiti@2.4.2)
-      eslint-plugin-pnpm:
-        specifier: catalog:lint
-        version: 0.3.1(eslint@9.28.0(jiti@2.4.2))
       find-up-simple:
         specifier: catalog:node
         version: 1.0.1
@@ -141,6 +138,9 @@ importers:
       '@typescript-eslint/utils':
         specifier: catalog:types
         version: 8.33.0(eslint@9.28.0(jiti@2.4.2))(typescript@5.8.3)
+      eslint-plugin-pnpm:
+        specifier: catalog:lint
+        version: 0.3.1(eslint@9.28.0(jiti@2.4.2))
       unbuild:
         specifier: catalog:build
         version: 3.5.0(typescript@5.8.3)
