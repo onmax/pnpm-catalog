@@ -847,3 +847,66 @@ importers:
   assert.equal(result.messages.length, 1)
   assert.equal(result.messages[0].fix, undefined)
 })
+
+test('recommended config composes with an external eslint-plugin-pnpm registration', async (t) => {
+  const [{ ESLint }, { default: pnpmPlugin }] = await Promise.all([
+    import('eslint'),
+    import('eslint-plugin-pnpm'),
+  ])
+  const cwd = mkdtempSync(join(tmpdir(), 'catalog-shared-pnpm-plugin-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: []\ncatalogs: {prod: {vue: ^3.5.0}}\n')
+  writeFileSync(join(cwd, 'package.json'), '{"dependencies":{"vue":"catalog:prod"}}\n')
+
+  const eslint = new ESLint({
+    cwd,
+    overrideConfigFile: true,
+    overrideConfig: [
+      { files: ['package.json'], plugins: { pnpm: pnpmPlugin } },
+      ...configs.recommended,
+    ],
+  })
+  const [result] = await eslint.lintFiles('package.json')
+  assert.deepEqual(result.messages, [])
+})
+
+test('pnpm-catalog-check reports issues and honors FORCE_COLOR when eslint cannot be resolved', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'catalog-no-eslint-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: []\ncatalogs:\n  prod:\n    vue: ^3.5.0\n')
+  writeFileSync(join(cwd, 'package.json'), '{\n  "dependencies": {\n    "lodash": "^4.17.21",\n    "vue": "catalog:missing"\n  }\n}\n')
+
+  const hook = `data:text/javascript,${encodeURIComponent(
+    `import { registerHooks } from 'node:module'
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'eslint' || specifier.startsWith('eslint/') || specifier === 'eslint-plugin-pnpm') {
+      const err = new Error(\`Cannot find package '\${specifier}'\`)
+      err.code = 'ERR_MODULE_NOT_FOUND'
+      throw err
+    }
+    return nextResolve(specifier, context)
+  },
+})`,
+  )}`
+  const checkBin = fileURLToPath(new URL('../../pnpm-catalog/bin/check.mjs', import.meta.url))
+  const plain = spawnSync(process.execPath, ['--import', hook, checkBin], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+  })
+  assert.equal(plain.status, 1)
+  assert.equal(plain.stderr, '')
+  assert.match(plain.stdout, /3:15\s+error.*lodash.*pnpm-catalog\/json-enforce-named-catalogs/)
+  assert.match(plain.stdout, /4:12\s+error.*catalog:missing.*pnpm-catalog\/json-valid-catalog-reference/)
+  assert.equal(plain.stdout.includes('\x1B['), false)
+
+  const colored = spawnSync(process.execPath, ['--import', hook, checkBin], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, FORCE_COLOR: '1' },
+  })
+  assert.equal(colored.status, 1)
+  assert.ok(colored.stdout.includes('\x1B[31merror\x1B[39m'))
+  assert.ok(colored.stdout.includes('\x1B[2m3:15\x1B[22m'))
+})
