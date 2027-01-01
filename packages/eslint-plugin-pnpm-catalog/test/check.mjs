@@ -961,3 +961,19 @@ overrides:
     }
   }
 })
+
+test('inline manifest options restrict the fields checked without applying fixes', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: []\n')
+  const manifest = join(cwd, 'package.json')
+  for (const field of ['devDependencies', 'dependencies']) {
+    const text = `/* eslint "pnpm-catalog/json-enforce-named-catalogs": ["error", {"fields": ["dependencies"], "autofix": true}] */
+{"${field}": {"vue": "^3.5.0"}}
+`
+    writeFileSync(manifest, text)
+    const result = spawnSync(process.execPath, [cli], { cwd, encoding: 'utf8' })
+    assert.equal(result.status, field === 'dependencies' ? 1 : 0, result.stderr || result.stdout)
+    assert.equal(readFileSync(manifest, 'utf8'), text)
+  }
+})

@@ -78,24 +78,11 @@ function hasManifestIssues(manifest, isRoot, catalogs, analysis) {
 function runRule(rule, ruleId, filename, ast, options = []) {
   const messages = []
   const templates = rule.meta?.messages ?? {}
-  rule.create({
-    filename,
-    options,
-    sourceCode: { ast },
-    report({ loc, messageId, message, data }) {
-      const raw = messageId && templates[messageId]
-        ? templates[messageId].replace(/\{\{\s*([^{}\s]+)\s*\}\}/gu, (m, k) => (data && Object.hasOwn(data, k) ? String(data[k]) : m))
-        : String(message ?? '')
-      const start = loc?.start ?? loc
-      messages.push({ line: start?.line ?? 0, column: start?.column !== undefined ? start.column + 1 : 0, message: raw, ruleId })
-    },
-  })
-  if (!messages.length || !ast.comments?.length)
-    return messages
-
+  let warning = false
+  let ruleOptions = options
   const lines = new Set()
   const blocks = []
-  for (const { type, value, loc } of ast.comments) {
+  for (const { type, value, loc } of ast.comments ?? []) {
     const [directive] = value.trim().split(/\s-{2,}\s/u)
     if (type === 'Block' && /^eslint\s/u.test(directive)) {
       // ESLint accepts a comma-separated rule map without surrounding braces.
@@ -105,9 +92,11 @@ function runRule(rule, ruleId, filename, ast, options = []) {
         const severity = setting?.items?.[0]?.value ?? setting
         if (severity === '0' || /^off$/i.test(severity))
           return []
-        if (severity === '1' || /^warn$/i.test(severity)) {
-          for (const message of messages)
-            message.warning = true
+        if (setting !== undefined) {
+          warning = severity === '1' || /^warn$/i.test(severity)
+          const inlineOptions = setting?.items?.[1]?.toJSON()
+          if (options.length && isObject(inlineOptions))
+            ruleOptions = [{ ...inlineOptions, ...options[0] }]
         }
       }
     }
@@ -124,6 +113,19 @@ function runRule(rule, ruleId, filename, ast, options = []) {
     else if (type === 'Block' && (action === 'disable' || action === 'enable'))
       blocks.push({ ...loc.start, disabled: action === 'disable' })
   }
+
+  rule.create({
+    filename,
+    options: ruleOptions,
+    sourceCode: { ast },
+    report({ loc, messageId, message, data }) {
+      const raw = messageId && templates[messageId]
+        ? templates[messageId].replace(/\{\{\s*([^{}\s]+)\s*\}\}/gu, (m, k) => (data && Object.hasOwn(data, k) ? String(data[k]) : m))
+        : String(message ?? '')
+      const start = loc?.start ?? loc
+      messages.push({ line: start?.line ?? 0, column: start?.column !== undefined ? start.column + 1 : 0, message: raw, ruleId, warning })
+    },
+  })
   return messages.filter(({ line, column }) => {
     const block = blocks.findLast(pos => pos.line < line || (pos.line === line && pos.column < column))
     return !lines.has(line) && !block?.disabled
