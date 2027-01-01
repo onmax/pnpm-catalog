@@ -120,7 +120,7 @@ function formatStylish(results) {
   if (!count)
     return ''
   const s = count === 1 ? '' : 's'
-  return `${output}${paint(['red', 'bold'], `\u2716 ${count} problem${s} (${count} error${s}, 0 warnings)`)}\n`
+  return `${output}${paint('red', paint('bold', `\u2716 ${count} problem${s} (${count} error${s}, 0 warnings)`))}\n`
 }
 
 async function check() {
