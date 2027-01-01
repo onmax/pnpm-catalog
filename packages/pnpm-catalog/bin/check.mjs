@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import * as util from 'node:util'
+import { parseDocument } from 'yaml'
 
 const ENFORCE_FIELDS = ['dependencies', 'devDependencies']
 const ALLOWED_PROTOCOLS = ['workspace', 'link', 'file']
@@ -96,6 +97,16 @@ function runRule(rule, ruleId, filename, ast, options = []) {
   const blocks = []
   for (const { type, value, loc } of ast.comments) {
     const [directive] = value.trim().split(/\s-{2,}\s/u)
+    if (type === 'Block' && /^eslint\s/u.test(directive)) {
+      // ESLint accepts a comma-separated rule map without surrounding braces.
+      const config = parseDocument(`{${directive.slice(6)}}`, { schema: 'failsafe' })
+      if (!config.errors.length) {
+        const setting = config.get(ruleId)
+        const severity = setting?.items?.[0]?.value ?? setting
+        if (severity === '0' || /^off$/i.test(severity))
+          return []
+      }
+    }
     const match = /^eslint-(disable-next-line|disable-line|disable|enable)(?:\s(.+))?$/su.exec(directive.trim())
     if (!match)
       continue
