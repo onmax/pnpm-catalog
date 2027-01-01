@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import process from 'node:process'
-import { parseArgs, styleText } from 'node:util'
+import * as util from 'node:util'
 
 const ENFORCE_FIELDS = ['dependencies', 'devDependencies']
 const ALLOWED_PROTOCOLS = ['workspace', 'link', 'file']
@@ -96,7 +96,7 @@ function formatStylish(results) {
   const color = process.env.FORCE_COLOR !== undefined
     ? !/^(?:0|false)$/i.test(process.env.FORCE_COLOR)
     : Boolean(process.stdout.isTTY) && !process.env.NO_COLOR
-  const paint = (fmt, text) => (color ? styleText(fmt, text) : text)
+  const paint = (fmt, text) => (color && util.styleText ? util.styleText(fmt, text) : text)
   let output = '\n'
   let count = 0
 
@@ -124,7 +124,7 @@ function formatStylish(results) {
 }
 
 async function check() {
-  const { values } = parseArgs({ options: { help: { type: 'boolean', short: 'h' } } })
+  const { values } = util.parseArgs({ options: { help: { type: 'boolean', short: 'h' } } })
   if (values.help) {
     process.stdout.write('Usage: pnpm-catalog-check\nCheck named catalogs from the pnpm workspace root without writing files.\n')
     return
