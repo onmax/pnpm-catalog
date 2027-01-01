@@ -1,7 +1,7 @@
 {
   "name": "pnpm-catalog",
   "type": "module",
-  "version": "0.0.7",
+  "version": "0.1.0",
   "description": "Migrate and check named pnpm catalogs from the command line or ESLint",
   "author": "onmax",
   "license": "MIT",
