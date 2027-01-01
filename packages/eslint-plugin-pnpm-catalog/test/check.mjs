@@ -877,17 +877,19 @@ test('pnpm-catalog-check reports issues and honors FORCE_COLOR when eslint canno
   writeFileSync(join(cwd, 'package.json'), '{\n  "dependencies": {\n    "lodash": "^4.17.21",\n    "vue": "catalog:missing"\n  }\n}\n')
 
   const hook = `data:text/javascript,${encodeURIComponent(
-    `import { registerHooks } from 'node:module'
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === 'eslint' || specifier.startsWith('eslint/') || specifier === 'eslint-plugin-pnpm') {
-      const err = new Error(\`Cannot find package '\${specifier}'\`)
-      err.code = 'ERR_MODULE_NOT_FOUND'
-      throw err
-    }
-    return nextResolve(specifier, context)
-  },
-})`,
+    `import * as module from 'node:module'
+function resolve(specifier, context, nextResolve) {
+  if (specifier === 'eslint' || specifier.startsWith('eslint/') || specifier === 'eslint-plugin-pnpm') {
+    const err = new Error(\`Cannot find package '\${specifier}'\`)
+    err.code = 'ERR_MODULE_NOT_FOUND'
+    throw err
+  }
+  return nextResolve(specifier, context)
+}
+if (module.registerHooks)
+  module.registerHooks({ resolve })
+else
+  module.register('data:text/javascript,' + encodeURIComponent('export ' + resolve.toString()))`,
   )}`
   const checkBin = fileURLToPath(new URL('../../pnpm-catalog/bin/check.mjs', import.meta.url))
   const plain = spawnSync(process.execPath, ['--import', hook, checkBin], {
