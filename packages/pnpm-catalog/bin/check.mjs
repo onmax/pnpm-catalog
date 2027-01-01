@@ -105,6 +105,10 @@ function runRule(rule, ruleId, filename, ast, options = []) {
         const severity = setting?.items?.[0]?.value ?? setting
         if (severity === '0' || /^off$/i.test(severity))
           return []
+        if (severity === '1' || /^warn$/i.test(severity)) {
+          for (const message of messages)
+            message.warning = true
+        }
       }
     }
     const match = /^eslint-(disable-next-line|disable-line|disable|enable)(?:\s(.+))?$/su.exec(directive.trim())
@@ -133,28 +137,34 @@ function formatStylish(results) {
   const paint = (fmt, text) => (color && util.styleText ? util.styleText(fmt, text) : text)
   let output = '\n'
   let count = 0
+  let warnings = 0
 
   for (const { filePath, messages } of results) {
     if (!messages.length)
       continue
     count += messages.length
     output += `${paint('underline', filePath)}\n`
-    const rows = messages.map(m => [String(m.line || 0), String(m.column || 0), m.message.replace(/([^ ])\.$/u, '$1'), m.ruleId || ''])
+    const rows = messages.map(m => [String(m.line || 0), String(m.column || 0), m.message.replace(/([^ ])\.$/u, '$1'), m.ruleId || '', m.warning])
     const lineW = Math.max(...rows.map(r => r[0].length))
     const colW = Math.max(...rows.map(r => r[1].length))
     const msgW = Math.max(...rows.map(r => r[2].length))
-    for (const [line, col, msg, ruleId] of rows) {
+    for (const [line, col, msg, ruleId, warning] of rows) {
+      if (warning)
+        warnings++
+      const label = warning ? paint('yellow', 'warning') : paint('red', 'error')
       const pos = `${' '.repeat(lineW - line.length)}${paint('dim', `${line}:${col}`)}${' '.repeat(colW - col.length)}`
       const tail = ruleId ? `  ${' '.repeat(msgW - msg.length)}${paint('dim', ruleId)}` : ''
-      output += `  ${pos}  ${paint('red', 'error')}  ${msg}${tail}\n`
+      output += `  ${pos}  ${label}  ${msg}${tail}\n`
     }
     output += '\n'
   }
 
   if (!count)
     return ''
-  const s = count === 1 ? '' : 's'
-  return `${output}${paint('red', paint('bold', `\u2716 ${count} problem${s} (${count} error${s}, 0 warnings)`))}\n`
+  const errors = count - warnings
+  const plural = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`
+  const summary = `${plural(count, 'problem')} (${plural(errors, 'error')}, ${plural(warnings, 'warning')})`
+  return `${output}${paint(errors ? 'red' : 'yellow', paint('bold', `\u2716 ${summary}`))}\n`
 }
 
 async function check() {
@@ -252,7 +262,7 @@ async function check() {
   const output = formatStylish(results)
   if (output)
     process.stdout.write(output)
-  if (results.some(result => result.messages.length))
+  if (results.some(result => result.messages.some(message => !message.warning)))
     process.exitCode = 1
 }
 

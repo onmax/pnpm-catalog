@@ -943,17 +943,21 @@ test('workspace suppressions apply only to the selected overrides', (t) => {
   assert.match(result.stdout, /1 problem /)
 })
 
-test('file-level ESLint configuration can disable override checks', (t) => {
+test('file-level ESLint configuration sets override check severity', (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   writeFileSync(join(cwd, 'package.json'), '{}')
   const workspace = join(cwd, 'pnpm-workspace.yaml')
-  for (const [severity, status] of [['"off"', 0], ['0', 0], ['"error"', 1]]) {
+  for (const [severity, status] of [['"off"', 0], ['0', 0], ['"warn"', 0], ['1', 0], ['"error"', 1]]) {
     writeFileSync(workspace, `# eslint "pnpm-catalog/yaml-valid-catalog-reference": ${severity}
 overrides:
   exempt: catalog:missing
 `)
     const result = spawnSync(process.execPath, [cli], { cwd, encoding: 'utf8' })
     assert.equal(result.status, status, result.stderr || result.stdout)
+    if (severity === '"warn"' || severity === '1') {
+      assert.match(result.stdout, /warning.*package "exempt"/)
+      assert.match(result.stdout, /1 problem \(0 errors, 1 warning\)/)
+    }
   }
 })
