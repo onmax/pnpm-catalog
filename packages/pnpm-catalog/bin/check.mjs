@@ -89,7 +89,30 @@ function runRule(rule, ruleId, filename, ast, options = []) {
       messages.push({ line: start?.line ?? 0, column: start?.column !== undefined ? start.column + 1 : 0, message: raw, ruleId })
     },
   })
-  return messages
+  if (!messages.length || !ast.comments?.length)
+    return messages
+
+  const lines = new Set()
+  const blocks = []
+  for (const { type, value, loc } of ast.comments) {
+    const [directive] = value.trim().split(/\s-{2,}\s/u)
+    const match = /^eslint-(disable-next-line|disable-line|disable|enable)(?:\s(.+))?$/su.exec(directive.trim())
+    if (!match)
+      continue
+    const [, action, names] = match
+    if (names && !names.split(',').some(name => name.trim() === ruleId))
+      continue
+    if (action === 'disable-next-line')
+      lines.add(loc.end.line + 1)
+    else if (action === 'disable-line' && loc.start.line === loc.end.line)
+      lines.add(loc.start.line)
+    else if (type === 'Block' && (action === 'disable' || action === 'enable'))
+      blocks.push({ ...loc.start, disabled: action === 'disable' })
+  }
+  return messages.filter(({ line, column }) => {
+    const block = blocks.findLast(pos => pos.line < line || (pos.line === line && pos.column < column))
+    return !lines.has(line) && !block?.disabled
+  })
 }
 
 function formatStylish(results) {

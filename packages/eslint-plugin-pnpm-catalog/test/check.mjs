@@ -918,3 +918,27 @@ else
     assert.equal(colored.stdout, plain.stdout)
   }
 })
+
+test('workspace suppressions apply only to the selected overrides', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  writeFileSync(join(cwd, 'package.json'), '{}')
+  const workspace = join(cwd, 'pnpm-workspace.yaml')
+  const yaml = `overrides:
+  # eslint-disable-next-line pnpm-catalog/yaml-valid-catalog-reference -- intentional
+  exempt: catalog:missing
+  inline: catalog:missing # eslint-disable-line
+  # eslint-disable
+  hidden: catalog:missing
+  # eslint-enable
+`
+  const run = () => spawnSync(process.execPath, [cli], { cwd, encoding: 'utf8' })
+  writeFileSync(workspace, yaml)
+  const clean = run()
+  assert.equal(clean.status, 0, clean.stderr || clean.stdout)
+  writeFileSync(workspace, `${yaml}  visible: catalog:missing\n`)
+  const result = run()
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stdout, /package "visible"/)
+  assert.match(result.stdout, /1 problem /)
+})
