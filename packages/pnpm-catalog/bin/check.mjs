@@ -100,7 +100,7 @@ function runRule(rule, ruleId, filename, ast, options = []) {
     if (!match)
       continue
     const [, action, names] = match
-    if (names && !names.split(',').some(name => name.trim() === ruleId))
+    if (names && !names.split(',').some(name => name.trim().replace(/^(['"])(.*)\1$/su, '$2') === ruleId))
       continue
     if (action === 'disable-next-line')
       lines.add(loc.end.line + 1)

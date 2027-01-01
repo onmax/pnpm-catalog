@@ -925,12 +925,12 @@ test('workspace suppressions apply only to the selected overrides', (t) => {
   writeFileSync(join(cwd, 'package.json'), '{}')
   const workspace = join(cwd, 'pnpm-workspace.yaml')
   const yaml = `overrides:
-  # eslint-disable-next-line pnpm-catalog/yaml-valid-catalog-reference -- intentional
+  # eslint-disable-next-line 'pnpm-catalog/yaml-valid-catalog-reference' -- intentional
   exempt: catalog:missing
   inline: catalog:missing # eslint-disable-line
   # eslint-disable
   hidden: catalog:missing
-  # eslint-enable
+  # eslint-enable "pnpm-catalog/yaml-valid-catalog-reference"
 `
   const run = () => spawnSync(process.execPath, [cli], { cwd, encoding: 'utf8' })
   writeFileSync(workspace, yaml)
