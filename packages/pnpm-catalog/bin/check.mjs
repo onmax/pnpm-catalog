@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import process from 'node:process'
-import { parseArgs } from 'node:util'
+import * as util from 'node:util'
+import { parseDocument } from 'yaml'
 
 const ENFORCE_FIELDS = ['dependencies', 'devDependencies']
 const ALLOWED_PROTOCOLS = ['workspace', 'link', 'file']
@@ -73,8 +75,102 @@ function hasManifestIssues(manifest, isRoot, catalogs, analysis) {
   return false
 }
 
+function runRule(rule, ruleId, filename, ast, options = []) {
+  const messages = []
+  const templates = rule.meta?.messages ?? {}
+  let warning = false
+  let ruleOptions = options
+  const lines = new Set()
+  const blocks = []
+  for (const { type, value, loc } of ast.comments ?? []) {
+    const [directive] = value.trim().split(/\s-{2,}\s/u)
+    if (type === 'Block' && /^eslint\s/u.test(directive)) {
+      // ESLint accepts a comma-separated rule map without surrounding braces.
+      const config = parseDocument(`{${directive.slice(6)}}`, { schema: 'failsafe' })
+      if (!config.errors.length) {
+        const setting = config.get(ruleId)
+        const severity = setting?.items?.[0]?.value ?? setting
+        if (severity === '0' || /^off$/i.test(severity))
+          return []
+        if (setting !== undefined) {
+          warning = severity === '1' || /^warn$/i.test(severity)
+          const inlineOptions = setting?.items?.[1]?.toJSON()
+          if (options.length && isObject(inlineOptions))
+            ruleOptions = [{ ...inlineOptions, ...options[0] }]
+        }
+      }
+    }
+    const match = /^eslint-(disable-next-line|disable-line|disable|enable)(?:\s(.+))?$/su.exec(directive.trim())
+    if (!match)
+      continue
+    const [, action, names] = match
+    if (names && !names.split(',').some(name => name.trim().replace(/^(['"])(.*)\1$/su, '$2') === ruleId))
+      continue
+    if (action === 'disable-next-line')
+      lines.add(loc.end.line + 1)
+    else if (action === 'disable-line' && loc.start.line === loc.end.line)
+      lines.add(loc.start.line)
+    else if (type === 'Block' && (action === 'disable' || action === 'enable'))
+      blocks.push({ ...loc.start, disabled: action === 'disable' })
+  }
+
+  rule.create({
+    filename,
+    options: ruleOptions,
+    sourceCode: { ast },
+    report({ loc, messageId, message, data }) {
+      const raw = messageId && templates[messageId]
+        ? templates[messageId].replace(/\{\{\s*([^{}\s]+)\s*\}\}/gu, (m, k) => (data && Object.hasOwn(data, k) ? String(data[k]) : m))
+        : String(message ?? '')
+      const start = loc?.start ?? loc
+      messages.push({ line: start?.line ?? 0, column: start?.column !== undefined ? start.column + 1 : 0, message: raw, ruleId, warning })
+    },
+  })
+  return messages.filter(({ line, column }) => {
+    const block = blocks.findLast(pos => pos.line < line || (pos.line === line && pos.column < column))
+    return !lines.has(line) && !block?.disabled
+  })
+}
+
+function formatStylish(results) {
+  const color = process.env.FORCE_COLOR !== undefined
+    ? !/^(?:0|false)$/i.test(process.env.FORCE_COLOR)
+    : Boolean(process.stdout.isTTY) && !process.env.NO_COLOR
+  const paint = (fmt, text) => (color && util.styleText ? util.styleText(fmt, text) : text)
+  let output = '\n'
+  let count = 0
+  let warnings = 0
+
+  for (const { filePath, messages } of results) {
+    if (!messages.length)
+      continue
+    count += messages.length
+    output += `${paint('underline', filePath)}\n`
+    const rows = messages.map(m => [String(m.line || 0), String(m.column || 0), m.message.replace(/([^ ])\.$/u, '$1'), m.ruleId || '', m.warning])
+    const lineW = Math.max(...rows.map(r => r[0].length))
+    const colW = Math.max(...rows.map(r => r[1].length))
+    const msgW = Math.max(...rows.map(r => r[2].length))
+    for (const [line, col, msg, ruleId, warning] of rows) {
+      if (warning)
+        warnings++
+      const label = warning ? paint('yellow', 'warning') : paint('red', 'error')
+      const pos = `${' '.repeat(lineW - line.length)}${paint('dim', `${line}:${col}`)}${' '.repeat(colW - col.length)}`
+      const tail = ruleId ? `  ${' '.repeat(msgW - msg.length)}${paint('dim', ruleId)}` : ''
+      output += `  ${pos}  ${label}  ${msg}${tail}\n`
+    }
+    output += '\n'
+  }
+
+  if (!count)
+    return ''
+  const errors = count - warnings
+  const plural = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`
+  const summary = `${plural(count, 'problem')} (${plural(errors, 'error')}, ${plural(warnings, 'warning')})`
+  return `${output}${paint(errors ? 'red' : 'yellow', paint('bold', `\u2716 ${summary}`))}\n`
+}
+
 async function check() {
-  const { values } = parseArgs({ options: { help: { type: 'boolean', short: 'h' } } })
+  const { values } = util.parseArgs({ options: { help: { type: 'boolean', short: 'h' } } })
   if (values.help) {
     process.stdout.write('Usage: pnpm-catalog-check\nCheck named catalogs from the pnpm workspace root without writing files.\n')
     return
@@ -110,7 +206,7 @@ async function check() {
         return
     }
     catch {
-      // Let ESLint report malformed JSON with its original location.
+      // Let jsonc-eslint-parser report malformed JSON with its original location.
     }
     return { filePath, text }
   }))
@@ -122,37 +218,53 @@ async function check() {
   if (!dirty.length)
     return
 
-  const [{ ESLint }, { configs }] = await Promise.all([
-    import('eslint'),
-    import('pnpm-catalog'),
+  const [
+    { parseForESLint: parseJSON },
+    { jsonEnforceNamedCatalogs, jsonValidCatalogReference, parseYAML, yamlValidCatalogReference },
+  ] = await Promise.all([
+    import('jsonc-eslint-parser'),
+    import('../dist/check-rules.mjs'),
   ])
 
-  // ESLint evaluates fixers even during a check. Disable the rules' queued YAML writes too.
-  const eslint = new ESLint({
-    overrideConfigFile: true,
-    overrideConfig: [
-      {
-        ...configs.recommended[0],
-        rules: {
-          'pnpm-catalog/json-enforce-named-catalogs': ['error', { autofix: false }],
-          'pnpm-catalog/json-valid-catalog-reference': 'error',
-        },
-      },
-      {
-        ...configs.recommended[1],
-        rules: { 'pnpm-catalog/yaml-valid-catalog-reference': 'error' },
-      },
-    ],
-  })
   const results = []
-  for (const { filePath, text } of dirty)
-    results.push(...await eslint.lintText(text, { filePath }))
+  for (const { filePath, text } of dirty) {
+    const fullPath = resolve(filePath)
+    const messages = []
+    const isWorkspace = filePath === 'pnpm-workspace.yaml'
+    const parse = isWorkspace ? parseYAML : parseJSON
+    let ast
+    try {
+      ast = parse(text, { filePath: fullPath }).ast
+    }
+    catch (parseError) {
+      messages.push({
+        line: parseError.lineNumber ?? 0,
+        column: parseError.column ?? 0,
+        message: `Parsing error: ${parseError.message}`,
+        ruleId: '',
+      })
+      results.push({ filePath: fullPath, messages })
+      continue
+    }
+
+    if (isWorkspace) {
+      messages.push(...runRule(yamlValidCatalogReference, 'pnpm-catalog/yaml-valid-catalog-reference', fullPath, ast))
+    }
+    else {
+      messages.push(
+        ...runRule(jsonEnforceNamedCatalogs, 'pnpm-catalog/json-enforce-named-catalogs', fullPath, ast, [{ autofix: false }]),
+        ...runRule(jsonValidCatalogReference, 'pnpm-catalog/json-valid-catalog-reference', fullPath, ast),
+      )
+    }
+    messages.sort((a, b) => (a.line - b.line) || (a.column - b.column))
+    results.push({ filePath: fullPath, messages })
+  }
+
   results.sort((a, b) => a.filePath.localeCompare(b.filePath))
-  const formatter = await eslint.loadFormatter('stylish')
-  const output = await formatter.format(results)
+  const output = formatStylish(results)
   if (output)
     process.stdout.write(output)
-  if (results.some(result => result.errorCount))
+  if (results.some(result => result.messages.some(message => !message.warning)))
     process.exitCode = 1
 }
 

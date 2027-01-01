@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import util from 'node:util'
 import legacy, { configs, plugin } from 'eslint-plugin-pnpm-catalog'
 import catalog from 'pnpm-catalog'
 import { documents } from '../../pnpm-catalog/bin/source-edits.mjs'
@@ -846,4 +847,133 @@ importers:
   const [result] = await eslint.lintFiles('package.json')
   assert.equal(result.messages.length, 1)
   assert.equal(result.messages[0].fix, undefined)
+})
+
+test('recommended config composes with an external eslint-plugin-pnpm registration', async (t) => {
+  const [{ ESLint }, { default: pnpmPlugin }] = await Promise.all([
+    import('eslint'),
+    import('eslint-plugin-pnpm'),
+  ])
+  const cwd = mkdtempSync(join(tmpdir(), 'catalog-shared-pnpm-plugin-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: []\ncatalogs: {prod: {vue: ^3.5.0}}\n')
+  writeFileSync(join(cwd, 'package.json'), '{"dependencies":{"vue":"catalog:prod"}}\n')
+
+  const eslint = new ESLint({
+    cwd,
+    overrideConfigFile: true,
+    overrideConfig: [
+      { files: ['package.json'], plugins: { pnpm: pnpmPlugin } },
+      ...configs.recommended,
+    ],
+  })
+  const [result] = await eslint.lintFiles('package.json')
+  assert.deepEqual(result.messages, [])
+})
+
+test('pnpm-catalog-check reports issues and honors FORCE_COLOR when eslint cannot be resolved', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'catalog-no-eslint-'))
+  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: []\ncatalogs:\n  prod:\n    vue: ^3.5.0\n')
+  writeFileSync(join(cwd, 'package.json'), '{\n  "dependencies": {\n    "lodash": "^4.17.21",\n    "vue": "catalog:missing"\n  }\n}\n')
+
+  const hook = `data:text/javascript,${encodeURIComponent(
+    `import * as module from 'node:module'
+function resolve(specifier, context, nextResolve) {
+  if (specifier === 'eslint' || specifier.startsWith('eslint/') || specifier === 'eslint-plugin-pnpm') {
+    const err = new Error(\`Cannot find package '\${specifier}'\`)
+    err.code = 'ERR_MODULE_NOT_FOUND'
+    throw err
+  }
+  return nextResolve(specifier, context)
+}
+if (module.registerHooks)
+  module.registerHooks({ resolve })
+else
+  module.register('data:text/javascript,' + encodeURIComponent('export ' + resolve.toString()))`,
+  )}`
+  const checkBin = fileURLToPath(new URL('../../pnpm-catalog/bin/check.mjs', import.meta.url))
+  const plain = spawnSync(process.execPath, ['--import', hook, checkBin], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+  })
+  assert.equal(plain.status, 1)
+  assert.equal(plain.stderr, '')
+  assert.match(plain.stdout, /3:15\s+error.*lodash.*pnpm-catalog\/json-enforce-named-catalogs/)
+  assert.match(plain.stdout, /4:12\s+error.*catalog:missing.*pnpm-catalog\/json-valid-catalog-reference/)
+  assert.equal(plain.stdout.includes('\x1B['), false)
+
+  const colored = spawnSync(process.execPath, ['--import', hook, checkBin], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, FORCE_COLOR: '1' },
+  })
+  assert.equal(colored.status, 1)
+  if (util.styleText) {
+    assert.ok(colored.stdout.includes('\x1B[31merror\x1B[39m'))
+    assert.ok(colored.stdout.includes('\x1B[2m3:15\x1B[22m'))
+  }
+  else {
+    assert.equal(colored.stdout, plain.stdout)
+  }
+})
+
+test('workspace suppressions apply only to the selected overrides', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  writeFileSync(join(cwd, 'package.json'), '{}')
+  const workspace = join(cwd, 'pnpm-workspace.yaml')
+  const yaml = `overrides:
+  # eslint-disable-next-line 'pnpm-catalog/yaml-valid-catalog-reference' -- intentional
+  exempt: catalog:missing
+  inline: catalog:missing # eslint-disable-line
+  # eslint-disable
+  hidden: catalog:missing
+  # eslint-enable "pnpm-catalog/yaml-valid-catalog-reference"
+`
+  const run = () => spawnSync(process.execPath, [cli], { cwd, encoding: 'utf8' })
+  writeFileSync(workspace, yaml)
+  const clean = run()
+  assert.equal(clean.status, 0, clean.stderr || clean.stdout)
+  writeFileSync(workspace, `${yaml}  visible: catalog:missing\n`)
+  const result = run()
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stdout, /package "visible"/)
+  assert.match(result.stdout, /1 problem /)
+})
+
+test('file-level ESLint configuration sets override check severity', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  writeFileSync(join(cwd, 'package.json'), '{}')
+  const workspace = join(cwd, 'pnpm-workspace.yaml')
+  for (const [severity, status] of [['"off"', 0], ['0', 0], ['"warn"', 0], ['1', 0], ['"error"', 1]]) {
+    writeFileSync(workspace, `# eslint "pnpm-catalog/yaml-valid-catalog-reference": ${severity}
+overrides:
+  exempt: catalog:missing
+`)
+    const result = spawnSync(process.execPath, [cli], { cwd, encoding: 'utf8' })
+    assert.equal(result.status, status, result.stderr || result.stdout)
+    if (severity === '"warn"' || severity === '1') {
+      assert.match(result.stdout, /warning.*package "exempt"/)
+      assert.match(result.stdout, /1 problem \(0 errors, 1 warning\)/)
+    }
+  }
+})
+
+test('inline manifest options restrict the fields checked without applying fixes', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pnpm-catalog-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  writeFileSync(join(cwd, 'pnpm-workspace.yaml'), 'packages: []\n')
+  const manifest = join(cwd, 'package.json')
+  for (const field of ['devDependencies', 'dependencies']) {
+    const text = `/* eslint "pnpm-catalog/json-enforce-named-catalogs": ["error", {"fields": ["dependencies"], "autofix": true}] */
+{"${field}": {"vue": "^3.5.0"}}
+`
+    writeFileSync(manifest, text)
+    const result = spawnSync(process.execPath, [cli], { cwd, encoding: 'utf8' })
+    assert.equal(result.status, field === 'dependencies' ? 1 : 0, result.stderr || result.stdout)
+    assert.equal(readFileSync(manifest, 'utf8'), text)
+  }
 })

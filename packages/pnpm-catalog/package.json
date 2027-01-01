@@ -34,6 +34,7 @@
     "pnpm-catalog-migrate": "./bin/migrate.mjs"
   },
   "files": [
+    "NOTICE",
     "analysis.d.mts",
     "analysis.mjs",
     "bin",
@@ -45,10 +46,18 @@
     "prepack": "pnpm build"
   },
   "peerDependencies": {
+    "eslint": "^9.0.0",
     "eslint-plugin-pnpm": "catalog:lint"
   },
+  "peerDependenciesMeta": {
+    "eslint": {
+      "optional": true
+    },
+    "eslint-plugin-pnpm": {
+      "optional": true
+    }
+  },
   "dependencies": {
-    "eslint": "catalog:lint",
     "find-up-simple": "catalog:node",
     "jsonc-eslint-parser": "catalog:lint",
     "pathe": "catalog:node",
@@ -58,6 +67,7 @@
   },
   "devDependencies": {
     "@typescript-eslint/utils": "catalog:types",
+    "eslint-plugin-pnpm": "catalog:lint",
     "unbuild": "catalog:build",
     "yaml-eslint-parser": "catalog:lint"
   }
